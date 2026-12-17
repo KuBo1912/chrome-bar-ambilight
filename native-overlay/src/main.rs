@@ -79,7 +79,7 @@ fn main() {
     enable_dpi_awareness();
 
     // Single-instance guard
-    let mutex_name: Vec<u16> = "Local\\YoutubeAmbilightOverlayMutex"
+    let mutex_name: Vec<u16> = "Local\\ChromeBarAmbilightMutex"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();

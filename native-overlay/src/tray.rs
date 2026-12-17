@@ -24,7 +24,7 @@ pub const CMD_TOGGLE_HIDE_ON_HOVER: u32 = 1006;
 pub const CMD_EXIT: u32 = 1099;
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_VALUE_NAME: &str = "YoutubeAmbilightOverlay";
+const RUN_VALUE_NAME: &str = "ChromeBarAmbilight";
 
 pub struct TrayIcon {
     hwnd: HWND,
@@ -43,7 +43,7 @@ impl TrayIcon {
         nid.uCallbackMessage = WM_TRAYICON;
         nid.hIcon = hicon;
 
-        let tip = "YouTube Ambient Light - Chrome Top Bar";
+        let tip = "Chrome Bar Ambilight";
         for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
             *dst = src;
         }

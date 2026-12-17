@@ -34,10 +34,10 @@ Chrome Tab (<video>)
   │  32 top + 16 left edge RGB samples (rAF)
   ▼
 MV3 Extension (content.js → background.js)
-  │  Binary Protocol v3 over ws://127.0.0.1:28765
+  │  Binary Protocol v3 over ws://127.0.0.1:28766
   ▼
 Windows Native Overlay (Rust, 0 crates)
-  ├─ RFC 6455 Loopback WebSocket Server (127.0.0.1:28765)
+  ├─ RFC 6455 Loopback WebSocket Server (127.0.0.1:28766)
   ├─ Per-Monitor DPI-v2 Foreground Chromium Window Tracker
   ├─ IDXGIOutputDuplication (live desktop GPU texture)
   ├─ D3D11 HLSL Pixel Shader (Smart Override / Soft Tint)
@@ -80,14 +80,14 @@ Once launched, a small glowing icon appears in the Windows system tray (right-cl
 
 ---
 
-## Binary Protocol v3 (`ws://127.0.0.1:28765`)
+## Binary Protocol v3 (`ws://127.0.0.1:28766`)
 
 All packets start with magic bytes `"YTAL"` + version `3` + packet type:
 - `1` — **FramePacket (172 bytes)**: active flag, video bounds (`f32` LE), chrome bar hints (`u16` LE), 32×3 top RGB samples, 16×3 left RGB samples.
 - `2` — **ConfigPacket (54 bytes)**: feature bitflags, blend mode, brightness, contrast, saturation, vibrance, blur, spread, fade curve, frame fading, flicker reduction, bar opacity, framerate limit.
 - `3` — **InactivePacket (8 bytes)**: hides overlay cleanly when video pauses, tab loses focus, or enters fullscreen.
 
-`GET http://127.0.0.1:28765/ping` returns `200 OK` (with `Access-Control-Allow-Origin: *`) for silent connectivity checks.
+`GET http://127.0.0.1:28766/ping` returns `200 OK` (with `Access-Control-Allow-Origin: *`) for silent connectivity checks.
 
 ---
 

@@ -1,5 +1,5 @@
-const WS_URL = 'ws://127.0.0.1:28765';
-const PING_URL = 'http://127.0.0.1:28765/ping';
+const WS_URL = 'ws://127.0.0.1:28766';
+const PING_URL = 'http://127.0.0.1:28766/ping';
 const PROTOCOL_VERSION = 3;
 
 const DEFAULT_CONFIG = {
@@ -29,8 +29,8 @@ let currentConfig = { ...DEFAULT_CONFIG };
 let ws = null;
 let connecting = false;
 let reconnectTimer = null;
-let activeTabId = null;
-const connectedPorts = new Map(); // tabId -> Port
+let activeSenderKey = null;
+const connectedPorts = new Map(); // `${tabId}:${frameId}` -> Port
 
 function writeMagic(view, packetType) {
   view.setUint8(0, 0x59); // 'Y'
@@ -212,8 +212,10 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'ambilight-stream') return;
   const tabId = port.sender?.tab?.id;
   if (typeof tabId !== 'number') return;
+  const frameId = port.sender?.frameId ?? 0;
+  const senderKey = `${tabId}:${frameId}`;
 
-  connectedPorts.set(tabId, port);
+  connectedPorts.set(senderKey, port);
   ensureSocket();
   try {
     port.postMessage({ type: 'config', config: currentConfig });
@@ -224,24 +226,26 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((msg) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'frame') {
-      activeTabId = tabId;
+      activeSenderKey = senderKey;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         ensureSocket();
         return;
       }
       sendBinary(encodeFramePacket(msg));
     } else if (msg.type === 'inactive') {
-      if (activeTabId === tabId) {
-        activeTabId = null;
+      if (activeSenderKey === senderKey) {
+        activeSenderKey = null;
         sendBinary(encodeInactivePacket());
       }
     }
   });
 
   port.onDisconnect.addListener(() => {
-    connectedPorts.delete(tabId);
-    if (activeTabId === tabId) {
-      activeTabId = null;
+    if (connectedPorts.get(senderKey) === port) {
+      connectedPorts.delete(senderKey);
+    }
+    if (activeSenderKey === senderKey) {
+      activeSenderKey = null;
       sendBinary(encodeInactivePacket());
     }
   });

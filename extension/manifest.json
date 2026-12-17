@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Real-time ambient light for Chrome's tab bar, address bar, and bookmarks bar powered by a lightweight Windows GPU overlay.",
   "permissions": ["storage"],
-  "host_permissions": ["http://127.0.0.1:28765/*"],
+  "host_permissions": ["http://127.0.0.1:28766/*"],
   "background": {
     "service_worker": "background.js"
   },

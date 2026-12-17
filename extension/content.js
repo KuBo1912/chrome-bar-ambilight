@@ -348,7 +348,6 @@
     // Ignore
   }
 
-  connectPort();
   rafId = requestAnimationFrame(tick);
   void rafId;
 })();
