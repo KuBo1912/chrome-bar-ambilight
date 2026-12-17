@@ -91,7 +91,7 @@ All packets start with magic bytes `"YTAL"` + version `3` + packet type:
 
 ## Inspired by
 
-- [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) — inspired the idea of extending video ambient lighting beyond the webpage onto Chrome's native Windows UI. All code in this repository (the Rust D3D11/DirectComposition overlay and the standalone MV3 extension) is written from scratch.
+- [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight)
 
 ---
 
