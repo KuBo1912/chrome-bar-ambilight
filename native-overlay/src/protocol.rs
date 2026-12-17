@@ -31,6 +31,7 @@ impl BlendModePref {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FramePacket {
     pub active: bool,
+    pub sample_from_desktop: bool,
     pub video_left_ratio: f32,
     pub video_right_ratio: f32,
     pub video_top_px: f32,
@@ -45,6 +46,7 @@ impl Default for FramePacket {
     fn default() -> Self {
         Self {
             active: false,
+            sample_from_desktop: false,
             video_left_ratio: 0.0,
             video_right_ratio: 1.0,
             video_top_px: 56.0,
@@ -100,7 +102,7 @@ impl Default for SyncedConfig {
             spread: 17.0,
             spread_fade_start: 15.0,
             spread_fade_curve: 35.0,
-            frame_fading: 0.0,
+            frame_fading: 1.5,
             flicker_reduction: 0.0,
             bar_opacity: 100.0,
             framerate_limit: 60,
@@ -147,6 +149,7 @@ pub fn parse_packet(buf: &[u8]) -> Option<Packet> {
                 return None;
             }
             let active = (buf[6] & 0x01) != 0;
+            let sample_from_desktop = (buf[6] & 0x02) != 0;
             let video_left_ratio = read_f32(buf, 8);
             let video_right_ratio = read_f32(buf, 12);
             let video_top_px = read_f32(buf, 16);
@@ -172,6 +175,7 @@ pub fn parse_packet(buf: &[u8]) -> Option<Packet> {
 
             Some(Packet::Frame(FramePacket {
                 active,
+                sample_from_desktop,
                 video_left_ratio,
                 video_right_ratio,
                 video_top_px,

@@ -311,9 +311,9 @@ impl GlowRenderer {
         }
 
         let base_tau = if config.frame_fading > 0.01 {
-            (config.frame_fading * 0.35).max(0.08)
+            (config.frame_fading * 0.22).max(0.11)
         } else {
-            0.065
+            0.11
         };
         let color_alpha = 1.0 - (-dt / base_tau).exp();
 

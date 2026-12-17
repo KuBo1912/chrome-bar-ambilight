@@ -228,7 +228,7 @@ fn tick(controller_hwnd: HWND) {
         let dt = now.duration_since(ctx.last_tick).as_secs_f32();
         ctx.last_tick = now;
 
-        let (connected, frame, config, fresh) = {
+        let (connected, mut frame, config, fresh) = {
             let s = ctx.state.lock().unwrap();
             let fresh = now.duration_since(s.last_activity) <= HEARTBEAT_TIMEOUT;
             (s.connected, s.frame, s.config, fresh)
@@ -251,9 +251,12 @@ fn tick(controller_hwnd: HWND) {
         };
 
         // Acquire latest desktop frame on GPU (0 CPU copy, 60 FPS) when active
-        if target.is_some() {
+        if let Some(t) = target {
             if let Some(gpu) = ctx.gpu.as_mut() {
                 gpu.acquire_desktop_frame();
+                if frame.sample_from_desktop {
+                    gpu.fill_samples_from_desktop(t.top_bar, t.viewport_width, &mut frame);
+                }
             }
         }
 

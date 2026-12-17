@@ -1,37 +1,29 @@
 (() => {
-  const TOP_W = 32;
-  const TOP_H = 4;
-  const LEFT_W = 4;
-  const LEFT_H = 16;
-
-  // Low-res GPU-blurred ambient canvas dimensions (ultra-fast <0.1ms/frame)
-  const GLOW_W = 64;
-  const GLOW_H = 36;
+  const BUF_W = 64;
+  const BUF_H = 36;
+  const GLOW_W = 96;
+  const GLOW_H = 54;
+  const CSS_W = 160;
+  const CSS_H = 90;
 
   const isYouTube = /(^|\.)youtube\.com$/i.test(location.hostname);
 
-  const topCanvas = document.createElement('canvas');
-  topCanvas.width = TOP_W;
-  topCanvas.height = TOP_H;
-  const topCtx = topCanvas.getContext('2d', { willReadFrequently: true });
-
-  const leftCanvas = document.createElement('canvas');
-  leftCanvas.width = LEFT_W;
-  leftCanvas.height = LEFT_H;
-  const leftCtx = leftCanvas.getContext('2d', { willReadFrequently: true });
-
-  // Offscreen frame buffer for smooth exponential frame fading on page glow
+  // Single low-res offscreen buffer shared by BOTH page glow AND Chrome bar edge sampling
+  // => 1 drawImage/frame + 100% identical colors & smoothing between page and Chrome bars!
   const frameBuf = document.createElement('canvas');
-  frameBuf.width = GLOW_W;
-  frameBuf.height = GLOW_H;
-  const frameBufCtx = frameBuf.getContext('2d');
+  frameBuf.width = BUF_W;
+  frameBuf.height = BUF_H;
+  const frameBufCtx = frameBuf.getContext('2d', { willReadFrequently: true });
 
-  // Page glow DOM elements (lazily mounted)
   let glowLayer = null;
   let glowCanvas = null;
   let glowCtx = null;
   let pageGlowVisible = false;
-  let lastFilterCss = '';
+
+  // Cached DOM styles so we never trigger redundant style/layout recalculations
+  let lastTransformCss = '';
+  let lastOpacityCss = '';
+  let lastClipCss = '';
   let lastMaskCss = '';
 
   let port = null;
@@ -48,15 +40,19 @@
     vibrance: 100,
     blur2: 30,
     spread: 17,
-    frameFading: 0,
+    frameFading: 1.5,
     framerateLimit: 60
   };
 
-  let lastSentAt = 0;
   let lastGlowDrawAt = 0;
+  let lastBarSendAt = 0;
+  let lastVideoTime = -1;
   let isBarActive = false;
+  let cachedSamples = null;
   let rafId = null;
-  const taintedVideos = new WeakSet();
+
+  // Cooldown map instead of permanent blacklist (Twitch pre-roll ads can switch to normal streams on the same <video>)
+  const taintRetryAt = new WeakMap();
 
   function ensureGlowLayer() {
     if (glowLayer && glowLayer.isConnected) return;
@@ -155,7 +151,8 @@
       if (v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) continue;
       if (v.ended) continue;
       const isPlaying = !v.paused;
-      if (!isPlaying && !isYouTube) continue;
+      // Support paused videos (with decoded frame) on ALL sites so pausing keeps ambient smoothly lit
+      if (!isPlaying && v.currentTime <= 0) continue;
 
       const r = v.getBoundingClientRect();
       if (r.width < 200 || r.height < 120) continue;
@@ -170,143 +167,193 @@
     return best;
   }
 
-  function sampleEdgeColors(video) {
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    const topStripH = Math.max(4, Math.round(vh * 0.12));
-    const leftStripW = Math.max(4, Math.round(vw * 0.12));
+  // Extract 32 top samples (weighted top ~28% of video) + 16 left samples (weighted left ~25%)
+  // directly from the ALREADY-SMOOTHED frameBuf so Chrome bars match the page glow 100%!
+  function extractEdgeSamplesFromFrameBuf() {
+    const data = frameBufCtx.getImageData(0, 0, BUF_W, BUF_H).data;
 
-    topCtx.drawImage(video, 0, 0, vw, topStripH, 0, 0, TOP_W, TOP_H);
-    leftCtx.drawImage(video, 0, 0, leftStripW, vh, 0, 0, LEFT_W, LEFT_H);
-
-    const topData = topCtx.getImageData(0, 0, TOP_W, TOP_H).data;
-    const leftData = leftCtx.getImageData(0, 0, LEFT_W, LEFT_H).data;
-
-    const topSamples = new Array(TOP_W * 3);
-    for (let x = 0; x < TOP_W; x++) {
+    const topRows = 10; // ~28% of 36 rows — blends video body colors cleanly past thin HUD bars
+    const topSamples = new Array(32 * 3);
+    for (let i = 0; i < 32; i++) {
+      const x0 = i * 2;
       let r = 0;
       let g = 0;
       let b = 0;
-      for (let y = 0; y < TOP_H; y++) {
-        const idx = (y * TOP_W + x) * 4;
-        r += topData[idx];
-        g += topData[idx + 1];
-        b += topData[idx + 2];
+      let wSum = 0;
+      for (let y = 0; y < topRows; y++) {
+        // Gentle top-biased weights (1.4 at y=0 -> 0.6 at y=9)
+        const w = 1.4 - (y / topRows) * 0.8;
+        for (let dx = 0; dx < 2; dx++) {
+          const idx = (y * BUF_W + x0 + dx) * 4;
+          r += data[idx] * w;
+          g += data[idx + 1] * w;
+          b += data[idx + 2] * w;
+          wSum += w;
+        }
       }
-      topSamples[x * 3] = Math.round(r / TOP_H);
-      topSamples[x * 3 + 1] = Math.round(g / TOP_H);
-      topSamples[x * 3 + 2] = Math.round(b / TOP_H);
+      topSamples[i * 3] = Math.round(r / wSum);
+      topSamples[i * 3 + 1] = Math.round(g / wSum);
+      topSamples[i * 3 + 2] = Math.round(b / wSum);
     }
 
-    const leftSamples = new Array(LEFT_H * 3);
-    for (let y = 0; y < LEFT_H; y++) {
+    const leftCols = 16; // 25% of 64 cols
+    const leftSamples = new Array(16 * 3);
+    for (let i = 0; i < 16; i++) {
+      const y0 = Math.floor((i * BUF_H) / 16);
+      const y1 = Math.max(y0 + 1, Math.floor(((i + 1) * BUF_H) / 16));
       let r = 0;
       let g = 0;
       let b = 0;
-      for (let x = 0; x < LEFT_W; x++) {
-        const idx = (y * LEFT_W + x) * 4;
-        r += leftData[idx];
-        g += leftData[idx + 1];
-        b += leftData[idx + 2];
+      let wSum = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = 0; x < leftCols; x++) {
+          const w = 1.4 - (x / leftCols) * 0.8;
+          const idx = (y * BUF_W + x) * 4;
+          r += data[idx] * w;
+          g += data[idx + 1] * w;
+          b += data[idx + 2] * w;
+          wSum += w;
+        }
       }
-      leftSamples[y * 3] = Math.round(r / LEFT_W);
-      leftSamples[y * 3 + 1] = Math.round(g / LEFT_W);
-      leftSamples[y * 3 + 2] = Math.round(b / LEFT_W);
+      leftSamples[i * 3] = Math.round(r / wSum);
+      leftSamples[i * 3 + 1] = Math.round(g / wSum);
+      leftSamples[i * 3 + 2] = Math.round(b / wSum);
     }
 
     return { topSamples, leftSamples };
   }
 
-  function renderPageGlow(video, rect, now) {
+  function updateFrameBuffer(video, now, isPlaying) {
+    if (!frameBufCtx) return false;
+    const dtSec = Math.min(0.2, Math.max(0.008, (now - lastGlowDrawAt) / 1000));
+    lastGlowDrawAt = now;
+
+    // Identical exponential temporal smoothing curve to Rust renderer.rs
+    const fading = Math.max(0, Number(cfg.frameFading) || 0);
+    const tau = fading > 0.01 ? Math.max(0.11, fading * 0.22) : 0.11;
+    const blendAlpha = isPlaying ? 1 - Math.exp(-dtSec / tau) : 1.0;
+
+    try {
+      frameBufCtx.globalAlpha = blendAlpha;
+      frameBufCtx.drawImage(video, 0, 0, BUF_W, BUF_H);
+      frameBufCtx.globalAlpha = 1;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function renderPageGlow(rect) {
     if (!cfg.pageGlowEnabled || Number(cfg.pageOpacity) <= 0) {
       setPageGlowActive(false);
       return;
     }
 
     ensureGlowLayer();
-    if (!glowCanvas || !glowCtx || !frameBufCtx) return;
+    if (!glowCanvas || !glowCtx) return;
 
-    const dtSec = Math.min(0.2, Math.max(0.008, (now - lastGlowDrawAt) / 1000));
-    lastGlowDrawAt = now;
-
-    // Smooth exponential frame blending matching the native Chrome bar overlay
-    const fading = Math.max(0, Number(cfg.frameFading) || 0);
-    const tau = fading > 0.01 ? Math.max(0.08, fading * 0.35) : 0.065;
-    const blendAlpha = 1 - Math.exp(-dtSec / tau);
-
-    try {
-      frameBufCtx.globalAlpha = blendAlpha;
-      frameBufCtx.drawImage(video, 0, 0, GLOW_W, GLOW_H);
-      frameBufCtx.globalAlpha = 1;
-    } catch {
-      return;
-    }
+    // Low-res offscreen blur on 96x54 canvas (<0.05ms GPU!) then hardware bilinear upscale — ZERO HiDPI stutter!
+    const blurVal = Math.max(6, Number(cfg.blur2) || 30);
+    const canvasBlurPx = Math.max(2.5, Math.min(10, 2.2 + blurVal * 0.095));
+    const brightness = Math.max(30, Number(cfg.brightness) || 100);
+    const contrast = Math.max(50, Number(cfg.contrast) || 100);
+    // Match Rust renderer.rs baseline (100% saturation + 100% vibrance = 100% neutral)
+    const vibranceFactor = 1 + ((Number(cfg.vibrance) || 100) - 100) * 0.006;
+    const sat = Math.max(0, Math.round((Number(cfg.saturation) || 100) * vibranceFactor));
 
     glowCtx.clearRect(0, 0, GLOW_W, GLOW_H);
-    glowCtx.drawImage(frameBuf, 0, 0);
+    glowCtx.filter = `blur(${canvasBlurPx.toFixed(1)}px) brightness(${brightness}%) contrast(${contrast}%) saturate(${sat}%)`;
+    // Draw frameBuf inset inside 96x54 so blur feathers smoothly inside canvas bounds with zero clipped edges
+    glowCtx.drawImage(frameBuf, 14, 8, GLOW_W - 28, GLOW_H - 16);
+    glowCtx.filter = 'none';
 
-    // Compute expanded ambient box around the video rectangle
     const spreadFrac = Math.max(0.06, (Number(cfg.spread) || 17) / 100);
-    const blurVal = Math.max(8, Number(cfg.blur2) || 30);
-    const expandX = Math.max(rect.width * (0.12 + spreadFrac * 0.9), blurVal * 3.2);
-    const expandTop = Math.max(rect.height * (0.18 + spreadFrac * 0.95), blurVal * 3.5, 160);
-    const expandBottom = Math.max(rect.height * (0.16 + spreadFrac * 0.9), blurVal * 3.2);
+    const expandX = Math.max(rect.width * (0.18 + spreadFrac * 0.95), blurVal * 3.2);
+    const expandTop = Math.max(rect.height * (0.22 + spreadFrac * 0.95), blurVal * 3.5, 180);
+    const expandBottom = Math.max(rect.height * (0.20 + spreadFrac * 0.9), blurVal * 3.2);
 
     const padLeft = cfg.directionLeft ? expandX : 0;
     const padRight = cfg.directionRight ? expandX : 0;
     const padTop = cfg.directionTop ? expandTop : 0;
     const padBottom = expandBottom;
 
-    const boxLeft = rect.left - padLeft;
-    const boxTop = rect.top - padTop;
-    const boxW = Math.max(1, rect.width + padLeft + padRight);
-    const boxH = Math.max(1, rect.height + padTop + padBottom);
+    const boxLeft = Math.round(rect.left - padLeft);
+    const boxTop = Math.round(rect.top - padTop);
+    const boxW = Math.max(1, Math.round(rect.width + padLeft + padRight));
+    const boxH = Math.max(1, Math.round(rect.height + padTop + padBottom));
 
-    glowCanvas.style.width = `${boxW}px`;
-    glowCanvas.style.height = `${boxH}px`;
-    glowCanvas.style.transform = `translate3d(${boxLeft}px, ${boxTop}px, 0)`;
+    const sx = (boxW / CSS_W).toFixed(4);
+    const sy = (boxH / CSS_H).toFixed(4);
+    const transformCss = `translate3d(${boxLeft}px, ${boxTop}px, 0) scale(${sx}, ${sy})`;
+    if (transformCss !== lastTransformCss) {
+      glowCanvas.style.transform = transformCss;
+      lastTransformCss = transformCss;
+    }
 
     const lightMode = isYouTubeLightMode();
     const baseOpacity = Math.max(0, Math.min(1.5, (Number(cfg.pageOpacity) || 90) / 100));
-    const effectiveOpacity = Math.min(1, baseOpacity * (lightMode ? 0.42 : 0.88));
-    glowCanvas.style.opacity = String(effectiveOpacity);
-
-    const brightness = Math.max(30, Number(cfg.brightness) || 100);
-    const contrast = Math.max(50, Number(cfg.contrast) || 100);
-    const sat = Math.max(
-      0,
-      (Number(cfg.saturation) || 100) * (0.65 + ((Number(cfg.vibrance) || 100) / 100) * 0.55)
-    );
-    const blurPx = Math.round(28 + blurVal * 1.45);
-    const filterCss = `blur(${blurPx}px) brightness(${brightness}%) contrast(${contrast}%) saturate(${Math.round(sat)}%)`;
-    if (filterCss !== lastFilterCss) {
-      glowCanvas.style.filter = filterCss;
-      lastFilterCss = filterCss;
+    const effectiveOpacity = Math.min(1, baseOpacity * (lightMode ? 0.42 : 0.88)).toFixed(3);
+    if (effectiveOpacity !== lastOpacityCss) {
+      glowCanvas.style.opacity = effectiveOpacity;
+      lastOpacityCss = effectiveOpacity;
     }
 
-    // Soft feathered mask so glow never shows a hard box edge, while staying open near top edge to join Chrome's bar
     const maskCss = isYouTube
-      ? 'radial-gradient(ellipse 68% 66% at 50% 44%, #000 42%, rgba(0,0,0,0.62) 66%, transparent 98%)'
-      : 'radial-gradient(ellipse 66% 64% at 50% 50%, #000 40%, rgba(0,0,0,0.55) 68%, transparent 98%)';
+      ? 'radial-gradient(ellipse 72% 70% at 50% 42%, #000 44%, rgba(0,0,0,0.65) 68%, transparent 98%)'
+      : 'radial-gradient(ellipse 72% 70% at 50% 50%, #000 42%, rgba(0,0,0,0.6) 70%, transparent 98%)';
     if (maskCss !== lastMaskCss) {
       glowCanvas.style.webkitMaskImage = maskCss;
       glowCanvas.style.maskImage = maskCss;
       lastMaskCss = maskCss;
     }
 
-    // On generic (non-YouTube) pages, punch out the exact video rectangle so additive screen glow never washes out the video
+    // On non-YouTube pages (Twitch, Bilibili, etc.), punch out exact video rect so additive screen glow never washes out video
     if (!isYouTube && glowLayer) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const l = Math.max(0, rect.left);
-      const t = Math.max(0, rect.top);
-      const r = Math.min(vw, rect.right);
-      const b = Math.min(vh, rect.bottom);
-      glowLayer.style.clipPath = `polygon(evenodd, 0 0, ${vw}px 0, ${vw}px ${vh}px, 0 ${vh}px, 0 0, ${l}px ${t}px, ${r}px ${t}px, ${r}px ${b}px, ${l}px ${b}px, ${l}px ${t}px)`;
+      const l = Math.max(0, Math.round(rect.left));
+      const t = Math.max(0, Math.round(rect.top));
+      const r = Math.min(vw, Math.round(rect.right));
+      const b = Math.min(vh, Math.round(rect.bottom));
+      const clipCss = `polygon(evenodd, 0 0, ${vw}px 0, ${vw}px ${vh}px, 0 ${vh}px, 0 0, ${l}px ${t}px, ${r}px ${t}px, ${r}px ${b}px, ${l}px ${b}px, ${l}px ${t}px)`;
+      if (clipCss !== lastClipCss) {
+        glowLayer.style.clipPath = clipCss;
+        lastClipCss = clipCss;
+      }
     }
 
     setPageGlowActive(true);
     updateScrollState();
+  }
+
+  function postBarFrame(rect, samples, sampleFromDesktop) {
+    connectPort();
+    if (!port) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const vw = Math.max(1, window.innerWidth);
+    const topChromeHintPx = Math.max(0, Math.round((window.outerHeight - window.innerHeight) * dpr));
+    const leftChromeHintPx = Math.max(0, Math.round((window.outerWidth - window.innerWidth) * dpr));
+
+    isBarActive = true;
+    try {
+      port.postMessage({
+        type: 'frame',
+        active: true,
+        sampleFromDesktop: Boolean(sampleFromDesktop),
+        videoLeftRatio: Math.max(0, Math.min(1, rect.left / vw)),
+        videoRightRatio: Math.max(0, Math.min(1, rect.right / vw)),
+        videoTopPx: rect.top * dpr,
+        videoHeightPx: rect.height * dpr,
+        topChromeHintPx,
+        leftChromeHintPx,
+        topSamples: samples ? samples.topSamples : undefined,
+        leftSamples: samples ? samples.leftSamples : undefined
+      });
+    } catch {
+      port = null;
+      isBarActive = false;
+    }
   }
 
   function tick(now) {
@@ -318,10 +365,6 @@
       return;
     }
 
-    const limit = Math.max(10, Math.min(120, Number(cfg.framerateLimit) || 60));
-    const minInterval = 1000 / limit;
-    if (now - lastSentAt < minInterval) return;
-
     const primary = findPrimaryVideo();
     if (!primary) {
       sendBarInactive();
@@ -329,56 +372,47 @@
       return;
     }
 
-    lastSentAt = now;
+    const { video, rect, isPlaying } = primary;
 
-    // 1. Render in-page ambient glow around the video (works even without native .exe!)
-    renderPageGlow(primary.video, primary.rect, now);
+    // 1. Update page glow at configured framerate (skip redundant redraws when paused and video time unchanged)
+    const limit = Math.max(15, Math.min(60, Number(cfg.framerateLimit) || 60));
+    const glowInterval = 1000 / limit;
+    const videoChanged = video.currentTime !== lastVideoTime;
 
-    // 2. Stream edge RGB samples to Windows GPU overlay for Chrome's tab/address/bookmarks bars
-    if (!primary.isPlaying || taintedVideos.has(primary.video)) {
-      if (!primary.isPlaying && !isYouTube) {
-        sendBarInactive();
+    if (isPlaying || videoChanged || !pageGlowVisible) {
+      if (now - lastGlowDrawAt >= glowInterval || !pageGlowVisible) {
+        if (updateFrameBuffer(video, now, isPlaying)) {
+          lastVideoTime = video.currentTime;
+          renderPageGlow(rect);
+        }
       }
+    }
+
+    // 2. Stream Chrome bar samples at 30 Hz when playing, or 1 Hz keep-alive heartbeat when paused
+    //    (prevents Rust app's 3.5s HEARTBEAT_TIMEOUT from turning off bars after pausing!)
+    const barInterval = isPlaying ? 33 : 1000;
+    if (now - lastBarSendAt < barInterval) return;
+    lastBarSendAt = now;
+
+    const retryAt = taintRetryAt.get(video) || 0;
+    if (retryAt > now) {
+      // Currently in CORS-fallback cooldown -> let Rust GPU sample live video edges directly from DesktopTex!
+      postBarFrame(rect, null, true);
       return;
     }
 
-    connectPort();
-    if (!port) return;
-
-    let sampled;
-    try {
-      sampled = sampleEdgeColors(primary.video);
-    } catch {
-      taintedVideos.add(primary.video);
-      sendBarInactive();
-      return;
+    if (isPlaying || !cachedSamples || videoChanged) {
+      try {
+        cachedSamples = extractEdgeSamplesFromFrameBuf();
+      } catch {
+        // Cross-origin / DRM video: retry in 2s and fall back to GPU DesktopTex sampling immediately!
+        taintRetryAt.set(video, now + 2000);
+        postBarFrame(rect, null, true);
+        return;
+      }
     }
 
-    const dpr = window.devicePixelRatio || 1;
-    const vw = Math.max(1, window.innerWidth);
-    const { rect } = primary;
-
-    const topChromeHintPx = Math.max(0, Math.round((window.outerHeight - window.innerHeight) * dpr));
-    const leftChromeHintPx = Math.max(0, Math.round((window.outerWidth - window.innerWidth) * dpr));
-
-    isBarActive = true;
-    try {
-      port.postMessage({
-        type: 'frame',
-        active: true,
-        videoLeftRatio: Math.max(0, Math.min(1, rect.left / vw)),
-        videoRightRatio: Math.max(0, Math.min(1, rect.right / vw)),
-        videoTopPx: rect.top * dpr,
-        videoHeightPx: rect.height * dpr,
-        topChromeHintPx,
-        leftChromeHintPx,
-        topSamples: sampled.topSamples,
-        leftSamples: sampled.leftSamples
-      });
-    } catch {
-      port = null;
-      isBarActive = false;
-    }
+    postBarFrame(rect, cachedSamples, false);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -399,7 +433,6 @@
     setPageGlowActive(false);
   });
 
-  // Load initial config directly from storage so page glow works immediately even before port reply
   try {
     chrome.storage.local.get(cfg, (stored) => {
       if (!chrome.runtime.lastError && stored) {

@@ -21,7 +21,7 @@ const DEFAULT_CONFIG = {
   spread: 17,
   spreadFadeStart: 15,
   spreadFadeCurve: 35,
-  frameFading: 0,
+  frameFading: 1.5,
   flickerReduction: 0,
   barOpacity: 100,
   framerateLimit: 60
@@ -80,7 +80,8 @@ function encodeFramePacket(msg) {
   const bytes = new Uint8Array(buf);
   writeMagic(view, 1);
 
-  view.setUint8(6, msg.active ? 1 : 0);
+  const frameFlags = (msg.active ? 1 : 0) | (msg.sampleFromDesktop ? 2 : 0);
+  view.setUint8(6, frameFlags);
   view.setUint8(7, 0);
   view.setFloat32(8, Number(msg.videoLeftRatio) || 0, true);
   view.setFloat32(12, Number(msg.videoRightRatio) || 1, true);

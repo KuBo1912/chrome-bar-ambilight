@@ -65,6 +65,8 @@ pub const SW_HIDE: i32 = 0;
 
 pub const WM_NULL: UINT = 0x0000;
 pub const WM_DESTROY: UINT = 0x0002;
+pub const WM_NCHITTEST: UINT = 0x0084;
+pub const HTTRANSPARENT: LRESULT = -1;
 pub const WM_TIMER: UINT = 0x0113;
 pub const WM_LBUTTONUP: UINT = 0x0202;
 pub const WM_RBUTTONUP: UINT = 0x0205;

@@ -11,7 +11,7 @@ const DEFAULTS = {
   vibrance: 100,
   spread: 17,
   blur2: 30,
-  frameFading: 0
+  frameFading: 1.5
 };
 
 const CHECKBOX_IDS = ['enabled', 'pageGlowEnabled', 'directionTop', 'directionLeft', 'hideTabOnHover'];

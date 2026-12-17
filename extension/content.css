@@ -25,9 +25,12 @@
   position: absolute;
   top: 0;
   left: 0;
-  will-change: transform, filter, opacity;
+  width: 160px;
+  height: 90px;
+  will-change: transform, opacity;
   pointer-events: none;
   transform-origin: 0 0;
+  image-rendering: auto;
 }
 
 /* YouTube native dark-theme integration: reveal page glow cleanly behind player, theater bars & masthead */

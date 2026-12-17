@@ -6,9 +6,10 @@ use crate::protocol::{FramePacket, SyncedConfig, LEFT_SAMPLE_COUNT, SAMPLE_COUNT
 use crate::renderer::{detect_theme_colors_from_bgra, DetectedThemeColors, EffectiveBlendMode};
 use crate::win32::{
     exclude_window_from_capture, CreateWindowExW, DefWindowProcW, DestroyWindow, GetModuleHandleW,
-    RegisterClassW, SetWindowPos, ShowWindow, HWND, HWND_TOP, HWND_TOPMOST, LPARAM, LRESULT,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WPARAM,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    RegisterClassW, SetWindowPos, ShowWindow, HTTRANSPARENT, HWND, HWND_TOP, HWND_TOPMOST, LPARAM,
+    LRESULT, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_NCHITTEST, WNDCLASSW,
+    WPARAM, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use crate::window_tracker::ScreenRect;
 
@@ -129,7 +130,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float v_top_clamped = max(video_bounds.z, 0.0);
         float v_h = max(video_bounds.w, 300.0);
         float max_reach = max(v_h * (0.28 + glow_params.x / 100.0) + glow_params.y * 3.0, bar_h * 1.4);
-        float dist_above = (bar_h - 1.0 - py) + v_top_clamped;
+        float dist_above = (bar_h - 1.0 - py) + v_top_clamped * 0.45;
         float t = saturate(dist_above / max_reach);
         float norm_t = saturate((t - fade_start) / max(1.0 - fade_start, 0.05));
         float v_falloff = clamp(pow(1.0 - norm_t, easing) * bar_gain * 0.95, 0.0, 1.5);
@@ -304,6 +305,7 @@ impl GpuSurface {
             RegisterClassW(&wc);
 
             let ex_style = WS_EX_NOREDIRECTIONBITMAP
+                | WS_EX_LAYERED
                 | WS_EX_TRANSPARENT
                 | WS_EX_NOACTIVATE
                 | WS_EX_TOOLWINDOW;
@@ -1092,6 +1094,107 @@ impl GpuOverlayEngine {
         }
     }
 
+    /// Fallback sampler for CORS/DRM-restricted `<video>` elements (e.g. Twitch pre-roll ads or
+    /// cross-origin players): samples the live video's top 25% and left 22% directly from `DesktopTex`.
+    pub fn fill_samples_from_desktop(
+        &mut self,
+        top_bar: ScreenRect,
+        viewport_width: i32,
+        frame: &mut FramePacket,
+    ) {
+        if !self.has_desktop_frame {
+            return;
+        }
+        let vw = viewport_width.max(1) as f32;
+        let v_left = top_bar.left + (frame.video_left_ratio.clamp(0.0, 1.0) * vw) as i32;
+        let v_right = top_bar.left + (frame.video_right_ratio.clamp(0.0, 1.0) * vw) as i32;
+        let v_w = (v_right - v_left).max(16);
+        let v_top = top_bar.bottom + frame.video_top_px.max(0.0) as i32;
+        let v_h = (frame.video_height_px.max(64.0)) as i32;
+
+        // Top 25% strip -> 32 horizontal samples
+        let top_h = (v_h / 4).clamp(8, 220);
+        let top_rect = ScreenRect {
+            left: v_left,
+            top: v_top,
+            right: v_left + v_w,
+            bottom: v_top + top_h,
+        };
+        if let Some((buf, w, h)) = self.read_desktop_region(top_rect, 1920, 220) {
+            if w > 0 && h > 0 {
+                let row_step = (h / 8).max(1);
+                for i in 0..SAMPLE_COUNT {
+                    let x0 = (i * w) / SAMPLE_COUNT;
+                    let x1 = (((i + 1) * w) / SAMPLE_COUNT).max(x0 + 1).min(w);
+                    let x_step = ((x1 - x0) / 4).max(1);
+                    let (mut sr, mut sg, mut sb, mut cnt) = (0u64, 0u64, 0u64, 0u64);
+                    let mut y = 0;
+                    while y < h {
+                        let row = y * w * 4;
+                        let mut x = x0;
+                        while x < x1 {
+                            let p = row + x * 4;
+                            sb += buf[p] as u64;
+                            sg += buf[p + 1] as u64;
+                            sr += buf[p + 2] as u64;
+                            cnt += 1;
+                            x += x_step;
+                        }
+                        y += row_step;
+                    }
+                    if cnt > 0 {
+                        frame.samples[i] = [
+                            (sr / cnt) as u8,
+                            (sg / cnt) as u8,
+                            (sb / cnt) as u8,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // Left 22% strip -> 16 vertical samples
+        let left_w = ((v_w * 22) / 100).clamp(8, 260);
+        let left_rect = ScreenRect {
+            left: v_left,
+            top: v_top,
+            right: v_left + left_w,
+            bottom: v_top + v_h,
+        };
+        if let Some((buf, w, h)) = self.read_desktop_region(left_rect, 260, 1200) {
+            if w > 0 && h > 0 {
+                let col_step = (w / 6).max(1);
+                for i in 0..LEFT_SAMPLE_COUNT {
+                    let y0 = (i * h) / LEFT_SAMPLE_COUNT;
+                    let y1 = (((i + 1) * h) / LEFT_SAMPLE_COUNT).max(y0 + 1).min(h);
+                    let y_step = ((y1 - y0) / 4).max(1);
+                    let (mut sr, mut sg, mut sb, mut cnt) = (0u64, 0u64, 0u64, 0u64);
+                    let mut y = y0;
+                    while y < y1 {
+                        let row = y * w * 4;
+                        let mut x = 0;
+                        while x < w {
+                            let p = row + x * 4;
+                            sb += buf[p] as u64;
+                            sg += buf[p + 1] as u64;
+                            sr += buf[p + 2] as u64;
+                            cnt += 1;
+                            x += col_step;
+                        }
+                        y += y_step;
+                    }
+                    if cnt > 0 {
+                        frame.left_samples[i] = [
+                            (sr / cnt) as u8,
+                            (sg / cnt) as u8,
+                            (sb / cnt) as u8,
+                        ];
+                    }
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_top(
         &mut self,
@@ -1362,6 +1465,9 @@ unsafe extern "system" fn gpu_overlay_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_NCHITTEST {
+        return HTTRANSPARENT;
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
