@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::protocol::{parse_packet, FramePacket, Packet, SyncedConfig};
 
-pub const WS_ADDR: &str = "127.0.0.1:28766";
+pub const WS_ADDR: &str = "127.0.0.1:28765";
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_LEN: usize = 65536;
 

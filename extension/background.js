@@ -1,5 +1,5 @@
-const WS_URL = 'ws://127.0.0.1:28766';
-const PING_URL = 'http://127.0.0.1:28766/ping';
+const WS_URL = 'ws://127.0.0.1:28765';
+const PING_URL = 'http://127.0.0.1:28765/ping';
 const PROTOCOL_VERSION = 3;
 
 const DEFAULT_CONFIG = {
