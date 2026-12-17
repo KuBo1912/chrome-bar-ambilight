@@ -1,0 +1,482 @@
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::Path;
+
+use crate::win32::{
+    enable_per_monitor_dpi_v2, CloseHandle, DwmGetWindowAttribute, FindWindowExW, GetClassNameW,
+    GetForegroundWindow, GetMonitorInfoW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, IsZoomed, MonitorFromWindow, OpenProcess, QueryFullProcessImageNameW,
+    DWMWA_EXTENDED_FRAME_BOUNDS, HWND, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    PROCESS_QUERY_LIMITED_INFORMATION, RECT,
+};
+
+const CHROMIUM_EXECUTABLES: &[&str] = &[
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "vivaldi.exe",
+    "opera.exe",
+    "chromium.exe",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl ScreenRect {
+    pub fn width(self) -> i32 {
+        (self.right - self.left).max(0)
+    }
+
+    pub fn height(self) -> i32 {
+        (self.bottom - self.top).max(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetChromeBars {
+    pub chrome_hwnd: HWND,
+    pub top_bar: ScreenRect,
+    pub left_bar: Option<ScreenRect>,
+    pub top_bar_height: i32,
+    pub viewport_width: i32,
+    pub chrome_width: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComputedBars {
+    pub top_bar: ScreenRect,
+    pub left_bar: Option<ScreenRect>,
+    pub top_bar_height: i32,
+    pub viewport_width: i32,
+    pub chrome_width: i32,
+}
+
+/// Computes the right X-coordinate of Chrome's vertical tab bar when hovered:
+/// - If collapsed (narrow rail `< 11%` of window width), Chrome auto-expands a ~5.4x flyout panel.
+/// - If already pinned wide, returns `left_bar.right` directly (`is_collapsed_rail = false`).
+pub fn compute_expanded_left_bar_right(left_bar: ScreenRect, chrome_width: i32) -> (i32, bool) {
+    let w = left_bar.width();
+    let cw = chrome_width.max(1);
+    if w < (cw * 11) / 100 {
+        let min_expanded = w + 200;
+        let max_expanded = ((cw * 32) / 100).max(min_expanded);
+        let expanded_w = ((w * 54) / 10).clamp(min_expanded, max_expanded);
+        (left_bar.left + expanded_w, true)
+    } else {
+        (left_bar.right, false)
+    }
+}
+
+pub fn enable_dpi_awareness() {
+    enable_per_monitor_dpi_v2();
+}
+
+/// Pure geometry helper: computes the exact full-width top bar AND optional left vertical tab bar
+/// rectangles from Chrome's visible frame + either `Chrome_RenderWidgetHostHWND` or extension hints.
+pub fn compute_chrome_bars(
+    frame: ScreenRect,
+    viewport_opt: Option<ScreenRect>,
+    top_chrome_hint_px: u16,
+    left_chrome_hint_px: u16,
+) -> Option<ComputedBars> {
+    let (viewport, used_fallback) = match viewport_opt {
+        Some(vp)
+            if vp.top > frame.top + 4
+                && vp.right > vp.left + 100
+                && vp.left >= frame.left - 8
+                && vp.right <= frame.right + 8 =>
+        {
+            (vp, false)
+        }
+        _ => {
+            if top_chrome_hint_px <= 4 {
+                return None;
+            }
+            let left_offset = if left_chrome_hint_px < 36 {
+                0
+            } else {
+                left_chrome_hint_px as i32
+            };
+            let left = (frame.left + left_offset).min(frame.right - 100);
+            let top = frame.top + top_chrome_hint_px as i32;
+            (
+                ScreenRect {
+                    left: left.max(frame.left),
+                    top,
+                    right: frame.right,
+                    bottom: frame.bottom,
+                },
+                true,
+            )
+        }
+    };
+
+    let viewport_left_offset = (viewport.left - frame.left).max(0);
+    let has_left_bar = viewport_left_offset >= 36 && frame.bottom > frame.top + 64;
+
+    // Extend fallback bottom by +2px to eliminate fractional HiDPI seam under bookmarks bar
+    let top_bottom = (viewport.top + if used_fallback { 2 } else { 0 }).min(frame.bottom);
+
+    // When vertical tabs are open: left_bar owns the ENTIRE left column from frame.top..frame.bottom
+    // (including top-left corner), while top_bar owns viewport.left..frame.right (address + bookmarks).
+    let top_bar = ScreenRect {
+        left: if has_left_bar {
+            frame.left + viewport_left_offset
+        } else {
+            frame.left
+        },
+        top: frame.top,
+        right: frame.right,
+        bottom: top_bottom,
+    };
+
+    if top_bar.height() <= 4 || top_bar.width() <= 32 {
+        return None;
+    }
+
+    let left_bar = if has_left_bar {
+        Some(ScreenRect {
+            left: frame.left,
+            top: frame.top,
+            right: frame.left + viewport_left_offset,
+            bottom: frame.bottom,
+        })
+    } else {
+        None
+    };
+
+    let viewport_width = (viewport.right - viewport.left).max(1);
+    let chrome_width = (frame.right - frame.left).max(1);
+    Some(ComputedBars {
+        top_bar,
+        left_bar,
+        top_bar_height: top_bar.height(),
+        viewport_width,
+        chrome_width,
+    })
+}
+
+pub fn detect_foreground_chromium_bars(
+    top_overlay_hwnd: HWND,
+    left_overlay_hwnd: HWND,
+    top_chrome_hint_px: u16,
+    left_chrome_hint_px: u16,
+) -> Option<TargetChromeBars> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || hwnd == top_overlay_hwnd || hwnd == left_overlay_hwnd {
+            return None;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        if !is_chromium_window(hwnd) {
+            return None;
+        }
+
+        let mut frame = get_visible_frame_rect(hwnd)?;
+        if IsZoomed(hwnd) != 0 {
+            if let Some(work) = get_monitor_work_rect(hwnd) {
+                frame = ScreenRect {
+                    left: frame.left.max(work.left),
+                    top: frame.top.max(work.top),
+                    right: frame.right.min(work.right),
+                    bottom: frame.bottom.min(work.bottom),
+                };
+            }
+        }
+
+        let viewport_opt = find_render_widget_rect(hwnd);
+        let bars = compute_chrome_bars(frame, viewport_opt, top_chrome_hint_px, left_chrome_hint_px)?;
+
+        Some(TargetChromeBars {
+            chrome_hwnd: hwnd,
+            top_bar: bars.top_bar,
+            left_bar: bars.left_bar,
+            top_bar_height: bars.top_bar_height,
+            viewport_width: bars.viewport_width,
+            chrome_width: bars.chrome_width,
+        })
+    }
+}
+
+unsafe fn is_chromium_window(hwnd: HWND) -> bool {
+    let mut class_buf = [0u16; 128];
+    let len = GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
+    if len <= 0 {
+        return false;
+    }
+    let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
+    if class_name != "Chrome_WidgetWin_1" {
+        return false;
+    }
+
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 {
+        return false;
+    }
+
+    let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if proc_handle.is_null() {
+        return false;
+    }
+
+    let mut path_buf = [0u16; 512];
+    let mut path_len = path_buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(proc_handle, 0, path_buf.as_mut_ptr(), &mut path_len);
+    CloseHandle(proc_handle);
+    if ok == 0 || path_len == 0 {
+        return false;
+    }
+
+    let os_path = OsString::from_wide(&path_buf[..path_len as usize]);
+    let exe_name = Path::new(&os_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
+    match exe_name {
+        Some(name) => CHROMIUM_EXECUTABLES.iter().any(|allowed| *allowed == name),
+        None => false,
+    }
+}
+
+unsafe fn get_visible_frame_rect(hwnd: HWND) -> Option<ScreenRect> {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let hr = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+        (&mut rect as *mut RECT).cast(),
+        std::mem::size_of::<RECT>() as u32,
+    );
+    if hr != 0 && GetWindowRect(hwnd, &mut rect) == 0 {
+        return None;
+    }
+    Some(ScreenRect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    })
+}
+
+unsafe fn get_monitor_work_rect(hwnd: HWND) -> Option<ScreenRect> {
+    let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if hmon.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        rcMonitor: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        rcWork: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        dwFlags: 0,
+    };
+    if GetMonitorInfoW(hmon, &mut info) == 0 {
+        return None;
+    }
+    Some(ScreenRect {
+        left: info.rcWork.left,
+        top: info.rcWork.top,
+        right: info.rcWork.right,
+        bottom: info.rcWork.bottom,
+    })
+}
+
+unsafe fn find_render_widget_rect(hwnd: HWND) -> Option<ScreenRect> {
+    let class_name: Vec<u16> = "Chrome_RenderWidgetHostHWND"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let child = FindWindowExW(hwnd, std::ptr::null_mut(), class_name.as_ptr(), std::ptr::null());
+    if child.is_null() {
+        return None;
+    }
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if GetWindowRect(child, &mut rect) == 0 {
+        return None;
+    }
+    Some(ScreenRect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertical_tabs_covers_full_top_bar_and_left_tab_bar() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let viewport = ScreenRect {
+            left: 260,
+            top: 90,
+            right: 1920,
+            bottom: 1032,
+        };
+        let bars = compute_chrome_bars(frame, Some(viewport), 90, 260).unwrap();
+        assert_eq!(
+            bars.top_bar,
+            ScreenRect {
+                left: 260,
+                top: 0,
+                right: 1920,
+                bottom: 90
+            }
+        );
+        assert_eq!(
+            bars.left_bar,
+            Some(ScreenRect {
+                left: 0,
+                top: 0,
+                right: 260,
+                bottom: 1032
+            })
+        );
+        assert_eq!(bars.top_bar_height, 90);
+        assert_eq!(bars.viewport_width, 1660);
+    }
+
+    #[test]
+    fn horizontal_tabs_covers_entire_top_frame_with_no_left_bar() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let viewport = ScreenRect {
+            left: 0,
+            top: 120,
+            right: 1920,
+            bottom: 1032,
+        };
+        let bars = compute_chrome_bars(frame, Some(viewport), 120, 0).unwrap();
+        assert_eq!(
+            bars.top_bar,
+            ScreenRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 120
+            }
+        );
+        assert_eq!(bars.left_bar, None);
+        assert_eq!(bars.viewport_width, 1920);
+    }
+
+    #[test]
+    fn fullscreen_hides_overlay() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let viewport = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(compute_chrome_bars(frame, Some(viewport), 0, 0), None);
+    }
+
+    #[test]
+    fn fallback_hints_work_for_collapsed_vertical_tabs_and_horizontal_tabs() {
+        let frame = ScreenRect {
+            left: 100,
+            top: 50,
+            right: 1500,
+            bottom: 950,
+        };
+        // Collapsed vertical tab bar (~56px) covers full height including top-left corner
+        let bars = compute_chrome_bars(frame, None, 86, 56).unwrap();
+        assert_eq!(bars.top_bar.left, 156);
+        assert_eq!(bars.top_bar.bottom, 138); // +2px HiDPI seam cover
+        assert_eq!(
+            bars.left_bar,
+            Some(ScreenRect {
+                left: 100,
+                top: 50,
+                right: 156,
+                bottom: 950
+            })
+        );
+
+        // Small border-only hint (<36px) snaps to 0 (no left bar)
+        let bars2 = compute_chrome_bars(frame, None, 110, 16).unwrap();
+        assert_eq!(bars2.top_bar.left, 100);
+        assert_eq!(bars2.left_bar, None);
+        assert_eq!(bars2.viewport_width, 1400);
+    }
+
+    #[test]
+    fn expanded_left_bar_hysteresis_handles_collapsed_and_pinned_rails() {
+        // HiDPI 2880px collapsed rail (~96px) expands ~5.4x -> ~518px
+        let collapsed_hidpi = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 96,
+            bottom: 1800,
+        };
+        let (exp_r, is_collapsed) = compute_expanded_left_bar_right(collapsed_hidpi, 2880);
+        assert!(is_collapsed);
+        assert_eq!(exp_r, 518);
+
+        // 1920px 100% DPI collapsed rail (~50px) -> ~270px
+        let collapsed_fhd = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 50,
+            bottom: 1080,
+        };
+        let (exp_fhd, is_collapsed_fhd) = compute_expanded_left_bar_right(collapsed_fhd, 1920);
+        assert!(is_collapsed_fhd);
+        assert_eq!(exp_fhd, 270);
+
+        // Already pinned wide sidebar (~260px on 1920px) stays 260px
+        let pinned = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 260,
+            bottom: 1080,
+        };
+        let (pinned_r, is_collapsed_pinned) = compute_expanded_left_bar_right(pinned, 1920);
+        assert!(!is_collapsed_pinned);
+        assert_eq!(pinned_r, 260);
+    }
+}

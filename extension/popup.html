@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chrome Bar Ambilight</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1>Chrome Bar Ambilight</h1>
+        <p class="subtitle">Native Windows GPU Overlay</p>
+      </div>
+      <span id="statusBadge" class="badge offline">Offline</span>
+    </header>
+
+    <main class="controls">
+      <label class="toggle-row">
+        <span>Enable Ambilight</span>
+        <input type="checkbox" id="enabled" />
+      </label>
+
+      <div class="row-2">
+        <label class="toggle-row compact">
+          <span>Top Bar</span>
+          <input type="checkbox" id="directionTop" />
+        </label>
+        <label class="toggle-row compact">
+          <span>Left Tab Bar</span>
+          <input type="checkbox" id="directionLeft" />
+        </label>
+      </div>
+
+      <label class="toggle-row">
+        <span>Fade on Tab Hover</span>
+        <input type="checkbox" id="hideTabOnHover" />
+      </label>
+
+      <label class="select-row">
+        <span>Blend Mode</span>
+        <select id="blendMode">
+          <option value="0">Smart Override (Auto)</option>
+          <option value="1">Force Smart Override</option>
+          <option value="2">Soft Tint</option>
+        </select>
+      </label>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Bar Opacity</span>
+          <span id="barOpacityVal">100%</span>
+        </div>
+        <input type="range" id="barOpacity" min="0" max="200" step="5" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Brightness</span>
+          <span id="brightnessVal">100%</span>
+        </div>
+        <input type="range" id="brightness" min="40" max="200" step="5" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Vibrance</span>
+          <span id="vibranceVal">100%</span>
+        </div>
+        <input type="range" id="vibrance" min="0" max="200" step="5" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Spread</span>
+          <span id="spreadVal">17%</span>
+        </div>
+        <input type="range" id="spread" min="0" max="100" step="1" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Blur</span>
+          <span id="blur2Val">30</span>
+        </div>
+        <input type="range" id="blur2" min="0" max="100" step="1" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Smoothness (Fade)</span>
+          <span id="frameFadingVal">0</span>
+        </div>
+        <input type="range" id="frameFading" min="0" max="10" step="0.5" />
+      </div>
+    </main>
+
+    <footer class="footer">
+      <button id="resetBtn" type="button">Reset Defaults</button>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

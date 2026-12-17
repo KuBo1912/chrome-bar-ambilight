@@ -1,0 +1,11 @@
+# Rust build artifacts
+native-overlay/target/
+**/*.rs.bk
+*.exe
+*.pdb
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

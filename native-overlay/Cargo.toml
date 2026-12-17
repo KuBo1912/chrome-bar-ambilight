@@ -1,0 +1,15 @@
+[package]
+name = "chrome-bar-ambilight"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Windows GPU ambient light overlay for Chrome's tab bar, address bar, and bookmarks bar (D3D11 + DXGI + DirectComposition)"
+license = "MIT"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
