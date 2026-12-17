@@ -1,7 +1,5 @@
 const DEFAULTS = {
   enabled: true,
-  pageGlowEnabled: true,
-  pageOpacity: 90,
   directionTop: true,
   directionLeft: true,
   hideTabOnHover: true,
@@ -16,9 +14,8 @@ const DEFAULTS = {
   frameFading: 1.5
 };
 
-const CHECKBOX_IDS = ['enabled', 'pageGlowEnabled', 'directionTop', 'directionLeft', 'hideTabOnHover'];
+const CHECKBOX_IDS = ['enabled', 'directionTop', 'directionLeft', 'hideTabOnHover'];
 const SLIDER_DEFS = [
-  { id: 'pageOpacity', suffix: '%' },
   { id: 'barOpacity', suffix: '%' },
   { id: 'brightness', suffix: '%' },
   { id: 'contrast', suffix: '%' },

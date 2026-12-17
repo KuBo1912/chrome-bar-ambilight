@@ -8,8 +8,8 @@ Built with a **zero-dependency pure-Rust GPU engine** (`D3D11` + `DXGI Desktop D
 
 ## Features
 
-- **Built-In Page-Wide Video Ambient Glow (Standalone)**:
-  - Casts smooth, GPU-blurred real-time ambient light all around any `<video>` directly inside the webpage (top masthead, theater sidebars, and below the player on YouTube, plus additive cutout glow on Twitch, Bilibili, and other video sites) — **no other Ambilight extension needed**.
+- **Zero Webpage Interference — Pairs Seamlessly with `youtube-ambilight`**:
+  - Does not inject any DOM elements or CSS onto YouTube or other websites, so you can run it right alongside [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) for webpage ambient lighting while this project extends the ambient glow smoothly onto Chrome's native UI bars.
 - **Full Chrome UI Coverage**:
   - **Horizontal Tab Mode**: Covers the tab strip, address bar + URL pill, and bookmarks bar — including high-contrast two-tone Chrome themes on HiDPI (2K / 4K) displays.
   - **Vertical Tab Mode**: Covers both the full-height left vertical tab bar (including the top-left corner) and the top address + bookmarks bar.
