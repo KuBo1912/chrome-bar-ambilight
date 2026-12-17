@@ -4,6 +4,8 @@ const PROTOCOL_VERSION = 3;
 
 const DEFAULT_CONFIG = {
   enabled: true,
+  pageGlowEnabled: true,
+  pageOpacity: 90,
   directionTop: true,
   directionLeft: true,
   directionRight: true,

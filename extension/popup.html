@@ -21,6 +21,11 @@
         <input type="checkbox" id="enabled" />
       </label>
 
+      <label class="toggle-row">
+        <span>Page Ambient Glow</span>
+        <input type="checkbox" id="pageGlowEnabled" />
+      </label>
+
       <div class="row-2">
         <label class="toggle-row compact">
           <span>Top Bar</span>
@@ -45,6 +50,14 @@
           <option value="2">Soft Tint</option>
         </select>
       </label>
+
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Page Glow Opacity</span>
+          <span id="pageOpacityVal">90%</span>
+        </div>
+        <input type="range" id="pageOpacity" min="0" max="150" step="5" />
+      </div>
 
       <div class="slider-group">
         <div class="slider-label">
