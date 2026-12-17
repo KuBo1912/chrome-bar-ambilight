@@ -310,6 +310,24 @@ impl GlowRenderer {
             self.master_opacity = 0.0;
         }
 
+        if frame.pre_processed {
+            for (cur, raw) in self.smoothed_rgb.iter_mut().zip(frame.samples.iter()) {
+                cur[0] = raw[0] as f32 / 255.0;
+                cur[1] = raw[1] as f32 / 255.0;
+                cur[2] = raw[2] as f32 / 255.0;
+            }
+            for (cur, raw) in self
+                .smoothed_left_rgb
+                .iter_mut()
+                .zip(frame.left_samples.iter())
+            {
+                cur[0] = raw[0] as f32 / 255.0;
+                cur[1] = raw[1] as f32 / 255.0;
+                cur[2] = raw[2] as f32 / 255.0;
+            }
+            return;
+        }
+
         let base_tau = if config.frame_fading > 0.01 {
             (config.frame_fading * 0.22).max(0.11)
         } else {
@@ -375,7 +393,14 @@ impl GlowRenderer {
         }
     }
 
-    pub fn processed_top_samples(&self, config: &SyncedConfig) -> [[f32; 3]; SAMPLE_COUNT] {
+    pub fn processed_top_samples(
+        &self,
+        config: &SyncedConfig,
+        pre_processed: bool,
+    ) -> [[f32; 3]; SAMPLE_COUNT] {
+        if pre_processed {
+            return self.smoothed_rgb;
+        }
         let blurred = blur_samples_slice(&self.smoothed_rgb, config.blur2);
         let mut out = [[0.0f32; 3]; SAMPLE_COUNT];
         for i in 0..SAMPLE_COUNT {
@@ -384,7 +409,14 @@ impl GlowRenderer {
         out
     }
 
-    pub fn processed_left_samples(&self, config: &SyncedConfig) -> [[f32; 3]; LEFT_SAMPLE_COUNT] {
+    pub fn processed_left_samples(
+        &self,
+        config: &SyncedConfig,
+        pre_processed: bool,
+    ) -> [[f32; 3]; LEFT_SAMPLE_COUNT] {
+        if pre_processed {
+            return self.smoothed_left_rgb;
+        }
         let blurred = blur_samples_slice(&self.smoothed_left_rgb, config.blur2);
         let mut out = [[0.0f32; 3]; LEFT_SAMPLE_COUNT];
         for i in 0..LEFT_SAMPLE_COUNT {

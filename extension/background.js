@@ -80,7 +80,8 @@ function encodeFramePacket(msg) {
   const bytes = new Uint8Array(buf);
   writeMagic(view, 1);
 
-  const frameFlags = (msg.active ? 1 : 0) | (msg.sampleFromDesktop ? 2 : 0);
+  const frameFlags =
+    (msg.active ? 1 : 0) | (msg.sampleFromDesktop ? 2 : 0) | (msg.preProcessed ? 4 : 0);
   view.setUint8(6, frameFlags);
   view.setUint8(7, 0);
   view.setFloat32(8, Number(msg.videoLeftRatio) || 0, true);

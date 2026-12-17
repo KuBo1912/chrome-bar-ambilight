@@ -337,7 +337,9 @@ fn tick(controller_hwnd: HWND) {
                         ctx.blend_override,
                         gpu.is_top_capture_excluded(),
                     );
-                    let samples = ctx.top_renderer.processed_top_samples(&config);
+                    let samples = ctx
+                        .top_renderer
+                        .processed_top_samples(&config, frame.pre_processed);
                     gpu.render_top(
                         t.top_bar,
                         t.viewport_width,
@@ -363,7 +365,9 @@ fn tick(controller_hwnd: HWND) {
                             ctx.blend_override,
                             gpu.is_left_capture_excluded(),
                         );
-                        let left_samples = ctx.left_renderer.processed_left_samples(&config);
+                        let left_samples = ctx
+                            .left_renderer
+                            .processed_left_samples(&config, frame.pre_processed);
                         gpu.render_left(
                             lb,
                             t.top_bar_height,

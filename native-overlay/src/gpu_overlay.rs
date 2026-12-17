@@ -113,7 +113,9 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float py = floor(pos.y);
     float bar_w = rect_info.z;
     float bar_h = rect_info.w;
-    bool is_left = tex_info.z > 0.5;
+    int mode = (int)round(tex_info.z);
+    bool is_left = (mode == 1 || mode == 3);
+    bool is_pre = (mode == 2 || mode == 3);
     bool is_soft_tint = tex_info.w > 0.5;
     bool bg_is_light = mix_params.w > 0.5;
 
@@ -124,7 +126,38 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float easing = clamp(glow_params.w, 0.25, 25.0);
     float bar_gain = mix_params.y;
 
-    if (!is_left) {
+    if (is_pre && !is_left) {
+        // Unified 0-lag radial projection from video center C onto viewport top seam (y = 0)
+        float cx = 0.5 * (video_bounds.x + video_bounds.y);
+        float cy = bar_h + max(video_bounds.z, 0.0) + 0.5 * max(video_bounds.w, 120.0);
+        float denom = max(cy - py, 1.0);
+        float ray_scale = (cy - bar_h) / denom;
+        float x_seam = cx + (px - cx) * ray_scale;
+        float u = saturate(x_seam / max(dir_params.z, 1.0)) * 31.0;
+        uint i0 = (uint)floor(u);
+        uint i1 = min(i0 + 1, 31);
+        vid_rgb = lerp(samples[i0].rgb, samples[i1].rgb, u - (float)i0);
+        float dist = bar_h - 1.0 - py;
+        float max_reach = max(bar_h * (1.8 + glow_params.x / 50.0) + glow_params.y * 2.0, bar_h * 1.9);
+        float t = saturate(dist / max_reach);
+        glow = pow(1.0 - t, 1.15) * bar_gain;
+    } else if (is_pre && is_left) {
+        // Unified 0-lag radial projection from video center C onto viewport left seam (x = 0)
+        float cx = bar_w + 0.5 * (video_bounds.x + video_bounds.y);
+        float cy = dir_params.w + max(video_bounds.z, 0.0) + 0.5 * max(video_bounds.w, 120.0);
+        float denom = max(cx - px, 1.0);
+        float ray_scale = (cx - bar_w) / denom;
+        float y_seam = cy + (py - cy) * ray_scale;
+        float vp_h = max(bar_h - dir_params.w, 120.0);
+        float u = saturate((y_seam - dir_params.w) / vp_h) * 15.0;
+        uint i0 = (uint)floor(u);
+        uint i1 = min(i0 + 1, 15);
+        vid_rgb = lerp(samples[i0].rgb, samples[i1].rgb, u - (float)i0);
+        float dist = bar_w - 1.0 - px;
+        float max_reach = max(bar_w * (2.2 + glow_params.x / 40.0) + glow_params.y * 2.0, bar_w * 2.0);
+        float t = saturate(dist / max_reach);
+        glow = pow(1.0 - t, 1.15) * bar_gain;
+    } else if (!is_left) {
         float col_h;
         vid_rgb = sample_top_color(px, col_h);
         float v_top_clamped = max(video_bounds.z, 0.0);
@@ -1247,7 +1280,7 @@ impl GpuOverlayEngine {
             tex_info: [
                 self.desktop_w as f32,
                 self.desktop_h as f32,
-                0.0, // top bar
+                if frame.pre_processed { 2.0 } else { 0.0 }, // top bar (2.0 = unified radial seam)
                 if effective_blend == EffectiveBlendMode::SoftTint {
                     1.0
                 } else {
@@ -1323,6 +1356,7 @@ impl GpuOverlayEngine {
         let override_alpha = if theme.is_light { 0.78 } else { 0.97 };
         let easing = (16.0 / (config.spread_fade_curve.max(1.0) * 0.64)).clamp(0.25, 25.0);
         let v_left = frame.video_left_ratio * viewport_width.max(1) as f32;
+        let v_right = (frame.video_right_ratio * viewport_width.max(1) as f32).max(v_left + 16.0);
         let v_top = if config.fixed_position {
             0.0
         } else {
@@ -1344,14 +1378,14 @@ impl GpuOverlayEngine {
             tex_info: [
                 self.desktop_w as f32,
                 self.desktop_h as f32,
-                1.0, // left bar
+                if frame.pre_processed { 3.0 } else { 1.0 }, // left bar (3.0 = unified radial seam)
                 if effective_blend == EffectiveBlendMode::SoftTint {
                     1.0
                 } else {
                     0.0
                 },
             ],
-            video_bounds: [v_left, 0.0, v_top, frame.video_height_px.max(120.0)],
+            video_bounds: [v_left, v_right, v_top, frame.video_height_px.max(120.0)],
             glow_params: [config.spread, config.blur2, config.spread_fade_start, easing],
             mix_params: [
                 master_opacity,
