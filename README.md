@@ -4,7 +4,7 @@
 
 Extends YouTube's real-time ambient lighting seamlessly beyond the webpage onto Google Chrome's native **tab bar (horizontal & vertical)**, **address bar**, and **bookmarks bar** — powered by a single **~378 KB zero-dependency Rust `.exe`** (`D3D11` + `DXGI Desktop Duplication` + `DirectComposition` + Windows UI Automation).
 
-![Chrome Bar Ambilight Demo](assets/demo.jpg)
+![Chrome Bar Ambilight Demo](assets/demo.png)
 
 ---
 
