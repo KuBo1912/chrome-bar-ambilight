@@ -262,3 +262,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   return false;
 });
+
+if (chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener((activeInfo) => {
+    if (activeSenderKey && !activeSenderKey.startsWith(`${activeInfo.tabId}:`)) {
+      activeSenderKey = null;
+      sendBinary(encodeInactivePacket());
+    }
+  });
+}
+
+if (chrome.windows?.onFocusChanged) {
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    if (windowId === chrome.windows.WINDOW_ID_NONE && activeSenderKey !== null) {
+      activeSenderKey = null;
+      sendBinary(encodeInactivePacket());
+    }
+  });
+}

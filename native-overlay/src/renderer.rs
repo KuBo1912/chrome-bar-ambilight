@@ -187,6 +187,10 @@ impl GlowRenderer {
         self.master_opacity
     }
 
+    pub fn force_hide(&mut self) {
+        self.master_opacity = 0.0;
+    }
+
     pub fn hdc(&self) -> HDC {
         self.out_surface.hdc
     }

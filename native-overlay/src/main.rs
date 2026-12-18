@@ -320,10 +320,16 @@ fn tick(controller_hwnd: HWND) {
             && config.direction_left
             && !hover_hides_left;
 
-        ctx.top_renderer
-            .step_smoothing(&frame, &config, should_show_top, hover_hides_top, dt);
-        ctx.left_renderer
-            .step_smoothing(&frame, &config, should_show_left, hover_hides_left, dt);
+        if target.is_none() {
+            // Instant 0ms hide on tab switch, window blur, minimize, or fullscreen
+            ctx.top_renderer.force_hide();
+            ctx.left_renderer.force_hide();
+        } else {
+            ctx.top_renderer
+                .step_smoothing(&frame, &config, should_show_top, hover_hides_top, dt);
+            ctx.left_renderer
+                .step_smoothing(&frame, &config, should_show_left, hover_hides_left, dt);
+        }
 
         let top_visible_now = ctx.top_renderer.opacity() > 0.002;
         let left_visible_now = ctx.left_renderer.opacity() > 0.002;
