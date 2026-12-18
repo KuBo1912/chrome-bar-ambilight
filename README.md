@@ -12,7 +12,6 @@ Built with a **zero-dependency pure-Rust GPU engine** (`D3D11` + `DXGI Desktop D
 
 - **Built to Extend [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight)**:
   - Injects **zero DOM elements and zero CSS** onto YouTube — no conflicts with `YouTube Ambilight`'s WebGL shaders or settings.
-  - Also works out-of-the-box on other HTML5 `<video>` sites (Twitch, Bilibili, etc.) with automatic GPU desktop-sampling fallback for CORS-restricted streams.
 - **45° Radial Light Projection & 0-Lag Seam Sync**:
   - Projects light radially from the video center onto Chrome's top bar and left vertical tab bar so diagonal beams continue seamlessly from YouTube's ambient glow across Chrome's bookmarks, address, and tab bars.
 - **Full Chrome UI Coverage (Horizontal & Vertical Tabs)**:
@@ -53,7 +52,7 @@ Windows Native GPU Overlay (Rust, 0 external crates)
 2. Double-click **`chrome-bar-ambilight.exe`** — a glowing icon will appear in your Windows system tray (right-click for modes and **Start with Windows**).
 3. Install [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) from the Chrome Web Store for YouTube webpage ambient.
 4. Open `chrome://extensions` → enable **Developer mode** → click **Load unpacked** → select the extracted **`extension/`** folder.
-5. Open YouTube (or Twitch / any `<video>` site) and enjoy seamless ambient lighting across Chrome's tab bar, address bar, and bookmarks bar!
+5. Open YouTube and enjoy seamless ambient lighting across Chrome's tab bar, address bar, and bookmarks bar!
 
 ---
 
