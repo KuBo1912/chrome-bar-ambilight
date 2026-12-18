@@ -290,6 +290,7 @@ extern "system" {
     pub fn IsIconic(hWnd: HWND) -> BOOL;
     pub fn IsZoomed(hWnd: HWND) -> BOOL;
     pub fn GetClassNameW(hWnd: HWND, lpClassName: *mut u16, nMaxCount: i32) -> i32;
+    pub fn GetWindowTextW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
     pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
     pub fn GetWindowRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
     pub fn GetWindow(hWnd: HWND, uCmd: UINT) -> HWND;

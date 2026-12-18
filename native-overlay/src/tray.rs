@@ -21,7 +21,15 @@ pub const CMD_BLEND_ADDITIVE: u32 = 1003;
 pub const CMD_BLEND_SOFTTINT: u32 = 1004;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1005;
 pub const CMD_TOGGLE_HIDE_ON_HOVER: u32 = 1006;
+pub const CMD_TARGET_YOUTUBE: u32 = 1007;
+pub const CMD_TARGET_ALL: u32 = 1008;
 pub const CMD_EXIT: u32 = 1099;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetMode {
+    YouTubeAuto,
+    AllSites,
+}
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE_NAME: &str = "ChromeBarAmbilight";
@@ -56,9 +64,11 @@ impl TrayIcon {
 pub fn show_context_menu(
     hwnd: HWND,
     connected: bool,
+    direct_active: bool,
     gpu_active: bool,
     paused: bool,
     hide_on_hover: bool,
+    target_mode: TargetMode,
     blend_override: TrayBlendOverride,
 ) -> u32 {
     unsafe {
@@ -67,10 +77,16 @@ pub fn show_context_menu(
             return 0;
         }
 
-        let status_text = if connected {
-            "Chrome Extension: Connected"
+        let status_text = if paused {
+            "Status: Paused"
+        } else if connected {
+            "Status: Extension Connected"
+        } else if direct_active {
+            "Status: Active (Direct GPU)"
+        } else if target_mode == TargetMode::YouTubeAuto {
+            "Status: Ready (Open YouTube)"
         } else {
-            "Chrome Extension: Waiting..."
+            "Status: Ready (All Browser Tabs)"
         };
         append_menu_item(menu, MF_STRING | MF_GRAYED, 0, status_text);
         let engine_text = if gpu_active {
@@ -97,9 +113,22 @@ pub fn show_context_menu(
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         append_menu_item(
             menu,
+            check(target_mode == TargetMode::YouTubeAuto),
+            CMD_TARGET_YOUTUBE,
+            "Target: YouTube Only (Auto)",
+        );
+        append_menu_item(
+            menu,
+            check(target_mode == TargetMode::AllSites),
+            CMD_TARGET_ALL,
+            "Target: All Browser Tabs",
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        append_menu_item(
+            menu,
             check(blend_override == TrayBlendOverride::FollowExtension),
             CMD_BLEND_FOLLOW,
-            "Mode: Follow Extension",
+            "Mode: Auto (Smart Override)",
         );
         append_menu_item(
             menu,

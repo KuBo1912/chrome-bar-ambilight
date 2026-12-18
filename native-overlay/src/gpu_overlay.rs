@@ -114,8 +114,9 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float bar_w = rect_info.z;
     float bar_h = rect_info.w;
     int mode = (int)round(tex_info.z);
-    bool is_left = (mode == 1 || mode == 3);
+    bool is_left = (mode == 1 || mode == 3 || mode == 5);
     bool is_pre = (mode == 2 || mode == 3);
+    bool is_direct = (mode == 4 || mode == 5);
     bool is_soft_tint = tex_info.w > 0.5;
     bool bg_is_light = mix_params.w > 0.5;
 
@@ -126,7 +127,77 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float easing = clamp(glow_params.w, 0.25, 25.0);
     float bar_gain = mix_params.y;
 
-    if (is_pre && !is_left) {
+    if (is_direct && !is_left) {
+        // Zero-Extension Direct GPU Top Bar: sample WesselKroos's rendered YouTube ambient
+        // directly from DesktopTex 4..8px below the bookmarks bar with 45° radial projection!
+        float cx = rect_info.x + 0.5 * bar_w;
+        float cy = rect_info.y + bar_h + max(dir_params.w * 2.2, 320.0);
+        float denom = max(cy - (rect_info.y + py), 1.0);
+        float ray_scale = (cy - (rect_info.y + bar_h)) / denom;
+        float x_seam = cx + ((rect_info.x + px) - cx) * ray_scale;
+        int sy0 = clamp((int)(rect_info.y + bar_h + 4.0), 0, (int)tex_info.y - 1);
+        int sy1 = clamp((int)(rect_info.y + bar_h + 8.0), 0, (int)tex_info.y - 1);
+        float3 acc = float3(0.0, 0.0, 0.0);
+        float wsum = 0.0;
+        float3 fallback_acc = float3(0.0, 0.0, 0.0);
+        float fallback_w = 0.0;
+        [unroll]
+        for (int ti = -3; ti <= 3; ti++) {
+            float wt = 1.0 / (1.0 + 0.22 * (float)(ti * ti));
+            int sx_t = clamp((int)(x_seam + (float)ti * 14.0), (int)rect_info.x, (int)(rect_info.x + bar_w) - 1);
+            sx_t = clamp(sx_t, 0, (int)tex_info.x - 1);
+            float3 c0 = DesktopTex.Load(int3(sx_t, sy0, 0)).rgb;
+            float3 c1 = DesktopTex.Load(int3(sx_t, sy1, 0)).rgb;
+            float3 c = 0.5 * (c0 + c1);
+            fallback_acc += c * wt;
+            fallback_w += wt;
+            if (bg_is_light || max3(c) < 0.88) {
+                acc += c * wt;
+                wsum += wt;
+            }
+        }
+        vid_rgb = (wsum > 0.01) ? (acc / wsum) : (fallback_acc / max(fallback_w, 0.001));
+        float dist = bar_h - 1.0 - py;
+        float max_reach = max(bar_h * 2.3, 240.0);
+        float t = saturate(dist / max_reach);
+        glow = pow(1.0 - t, 1.15);
+    } else if (is_direct && is_left) {
+        // Zero-Extension Direct GPU Left Vertical Tab Bar: sample 4..8px inside YouTube's left edge
+        float cx = rect_info.x + bar_w + 0.5 * max(dir_params.z, 600.0);
+        float cy = rect_info.y + dir_params.w + max((bar_h - dir_params.w) * 0.36, 260.0);
+        float denom = max(cx - (rect_info.x + px), 1.0);
+        float ray_scale = (cx - (rect_info.x + bar_w)) / denom;
+        float y_seam = cy + ((rect_info.y + py) - cy) * ray_scale;
+        float y_min = rect_info.y + dir_params.w + 5.0;
+        float y_max = max(y_min + 1.0, rect_info.y + bar_h - 5.0);
+        y_seam = clamp(y_seam, y_min, y_max);
+        int sx0 = clamp((int)(rect_info.x + bar_w + 4.0), 0, (int)tex_info.x - 1);
+        int sx1 = clamp((int)(rect_info.x + bar_w + 8.0), 0, (int)tex_info.x - 1);
+        float3 acc = float3(0.0, 0.0, 0.0);
+        float wsum = 0.0;
+        float3 fallback_acc = float3(0.0, 0.0, 0.0);
+        float fallback_w = 0.0;
+        [unroll]
+        for (int ti = -3; ti <= 3; ti++) {
+            float wt = 1.0 / (1.0 + 0.22 * (float)(ti * ti));
+            int sy_t = clamp((int)(y_seam + (float)ti * 14.0), (int)y_min, (int)y_max);
+            sy_t = clamp(sy_t, 0, (int)tex_info.y - 1);
+            float3 c0 = DesktopTex.Load(int3(sx0, sy_t, 0)).rgb;
+            float3 c1 = DesktopTex.Load(int3(sx1, sy_t, 0)).rgb;
+            float3 c = 0.5 * (c0 + c1);
+            fallback_acc += c * wt;
+            fallback_w += wt;
+            if (bg_is_light || max3(c) < 0.88) {
+                acc += c * wt;
+                wsum += wt;
+            }
+        }
+        vid_rgb = (wsum > 0.01) ? (acc / wsum) : (fallback_acc / max(fallback_w, 0.001));
+        float dist = bar_w - 1.0 - px;
+        float max_reach = max(bar_w * 2.6, 200.0);
+        float t = saturate(dist / max_reach);
+        glow = pow(1.0 - t, 1.15);
+    } else if (is_pre && !is_left) {
         // Unified 0-lag radial projection from video center C onto viewport top seam (y = 0)
         float cx = 0.5 * (video_bounds.x + video_bounds.y);
         float cy = bar_h + max(video_bounds.z, 0.0) + 0.5 * max(video_bounds.w, 120.0);
@@ -190,7 +261,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (is_soft_tint) {
         float3 base_c = bg_is_light ? float3(0.90, 0.90, 0.92) : float3(0.035, 0.035, 0.045);
         float a = clamp(clamp(0.35 + glow * 0.43, 0.0, 0.78) * master_opacity, 0.0, 0.82);
-        float3 final_rgb = saturate(base_c + vid_rgb * glow);
+        float3 final_rgb = is_direct ? lerp(base_c, vid_rgb, glow) : saturate(base_c + vid_rgb * glow);
         return float4(final_rgb * a, a);
     }
 
@@ -227,7 +298,14 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 
     float3 base_c = bg_is_light ? float3(0.88, 0.88, 0.90) : float3(0.035, 0.035, 0.045);
     float3 final_rgb;
-    if (!bg_is_light) {
+    if (is_direct) {
+        final_rgb = lerp(base_c, vid_rgb, glow);
+        if (is_pill) {
+            final_rgb = bg_is_light
+                ? (final_rgb * 0.92)
+                : saturate(final_rgb * 0.80 + float3(0.035, 0.035, 0.045));
+        }
+    } else if (!bg_is_light) {
         final_rgb = saturate(base_c + vid_rgb * glow);
         if (is_pill) {
             final_rgb = saturate(final_rgb * 0.76 + float3(0.045, 0.045, 0.055));
@@ -1424,6 +1502,155 @@ impl GpuOverlayEngine {
                 3.0, // right 3px divider override
             ],
             samples: cb_samples,
+        };
+
+        self.draw_and_present_left(&cb_data, rect);
+    }
+
+    /// Zero-Extension Direct GPU Top Bar render: samples live ambient light directly from `DesktopTex`.
+    pub fn render_top_direct(
+        &mut self,
+        rect: ScreenRect,
+        viewport_width: i32,
+        master_opacity: f32,
+        blend: EffectiveBlendMode,
+    ) {
+        if !self.has_desktop_frame {
+            return;
+        }
+        if !self.top_surface.ensure_size(
+            self.factory2,
+            self.device,
+            self.dcomp_device,
+            rect.width(),
+            rect.height(),
+        ) {
+            return;
+        }
+
+        let theme = self.top_theme;
+        let override_alpha = if theme.is_light { 0.78 } else { 0.97 };
+        let cb_data = OverlayCB {
+            rect_info: [
+                (rect.left - self.monitor_origin_x) as f32,
+                (rect.top - self.monitor_origin_y) as f32,
+                rect.width() as f32,
+                rect.height() as f32,
+            ],
+            tex_info: [
+                self.desktop_w as f32,
+                self.desktop_h as f32,
+                4.0, // Direct GPU Top Bar seam sampling
+                if blend == EffectiveBlendMode::SoftTint { 1.0 } else { 0.0 },
+            ],
+            video_bounds: [0.0; 4],
+            glow_params: [17.0, 30.0, 15.0, 1.0],
+            mix_params: [
+                master_opacity,
+                1.0,
+                override_alpha,
+                if theme.is_light { 1.0 } else { 0.0 },
+            ],
+            dir_params: [
+                1.0,
+                1.0,
+                viewport_width.max(1) as f32,
+                rect.height() as f32,
+            ],
+            bg_color: [
+                theme.bg[0] as f32 / 255.0,
+                theme.bg[1] as f32 / 255.0,
+                theme.bg[2] as f32 / 255.0,
+                if theme.has_pill { 1.0 } else { 0.0 },
+            ],
+            pill_color: [
+                theme.pill[0] as f32 / 255.0,
+                theme.pill[1] as f32 / 255.0,
+                theme.pill[2] as f32 / 255.0,
+                if theme.has_shade { 1.0 } else { 0.0 },
+            ],
+            shade_color: [
+                theme.shade[0] as f32 / 255.0,
+                theme.shade[1] as f32 / 255.0,
+                theme.shade[2] as f32 / 255.0,
+                4.0,
+            ],
+            samples: [[0.0; 4]; 32],
+        };
+
+        self.draw_and_present_top(&cb_data, rect);
+    }
+
+    /// Zero-Extension Direct GPU Left Vertical Tab Bar render: samples live ambient directly from `DesktopTex`.
+    pub fn render_left_direct(
+        &mut self,
+        rect: ScreenRect,
+        top_bar_height: i32,
+        viewport_width: i32,
+        master_opacity: f32,
+        blend: EffectiveBlendMode,
+    ) {
+        if !self.has_desktop_frame {
+            return;
+        }
+        if !self.left_surface.ensure_size(
+            self.factory2,
+            self.device,
+            self.dcomp_device,
+            rect.width(),
+            rect.height(),
+        ) {
+            return;
+        }
+
+        let theme = self.left_theme;
+        let override_alpha = if theme.is_light { 0.78 } else { 0.97 };
+        let cb_data = OverlayCB {
+            rect_info: [
+                (rect.left - self.monitor_origin_x) as f32,
+                (rect.top - self.monitor_origin_y) as f32,
+                rect.width() as f32,
+                rect.height() as f32,
+            ],
+            tex_info: [
+                self.desktop_w as f32,
+                self.desktop_h as f32,
+                5.0, // Direct GPU Left Bar seam sampling
+                if blend == EffectiveBlendMode::SoftTint { 1.0 } else { 0.0 },
+            ],
+            video_bounds: [0.0; 4],
+            glow_params: [17.0, 30.0, 15.0, 1.0],
+            mix_params: [
+                master_opacity,
+                1.0,
+                override_alpha,
+                if theme.is_light { 1.0 } else { 0.0 },
+            ],
+            dir_params: [
+                1.0,
+                1.0,
+                viewport_width.max(1) as f32,
+                top_bar_height.max(0) as f32,
+            ],
+            bg_color: [
+                theme.bg[0] as f32 / 255.0,
+                theme.bg[1] as f32 / 255.0,
+                theme.bg[2] as f32 / 255.0,
+                if theme.has_pill { 1.0 } else { 0.0 },
+            ],
+            pill_color: [
+                theme.pill[0] as f32 / 255.0,
+                theme.pill[1] as f32 / 255.0,
+                theme.pill[2] as f32 / 255.0,
+                if theme.has_shade { 1.0 } else { 0.0 },
+            ],
+            shade_color: [
+                theme.shade[0] as f32 / 255.0,
+                theme.shade[1] as f32 / 255.0,
+                theme.shade[2] as f32 / 255.0,
+                3.0,
+            ],
+            samples: [[0.0; 4]; 32],
         };
 
         self.draw_and_present_left(&cb_data, rect);

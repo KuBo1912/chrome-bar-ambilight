@@ -6,6 +6,7 @@ mod overlay_window;
 mod protocol;
 mod renderer;
 mod tray;
+mod uia_probe;
 mod win32;
 mod window_tracker;
 mod ws_server;
@@ -25,14 +26,17 @@ use crate::win32::{
 
 use crate::gpu_overlay::GpuOverlayEngine;
 use crate::overlay_window::OverlayWindow;
+use crate::protocol::SyncedConfig;
 use crate::renderer::{resolve_blend_mode, EffectiveBlendMode, GlowRenderer, TrayBlendOverride};
 use crate::tray::{
-    show_context_menu, toggle_autostart, TrayIcon, CMD_BLEND_ADDITIVE, CMD_BLEND_FOLLOW,
-    CMD_BLEND_SOFTTINT, CMD_EXIT, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_HIDE_ON_HOVER, CMD_TOGGLE_PAUSE,
-    WM_TRAYICON,
+    show_context_menu, toggle_autostart, TargetMode, TrayIcon, CMD_BLEND_ADDITIVE,
+    CMD_BLEND_FOLLOW, CMD_BLEND_SOFTTINT, CMD_EXIT, CMD_TARGET_ALL, CMD_TARGET_YOUTUBE,
+    CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_HIDE_ON_HOVER, CMD_TOGGLE_PAUSE, WM_TRAYICON,
 };
+use crate::uia_probe::UiaChromeProbe;
 use crate::window_tracker::{
-    compute_expanded_left_bar_right, detect_foreground_chromium_bars, enable_dpi_awareness,
+    compute_expanded_left_bar_right, detect_foreground_chromium_bars,
+    detect_foreground_chromium_direct, enable_dpi_awareness,
 };
 use crate::ws_server::{spawn_ws_server, SharedState};
 
@@ -44,6 +48,7 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(3500);
 
 struct AppContext {
     state: Arc<Mutex<SharedState>>,
+    uia: UiaChromeProbe,
     gpu: Option<GpuOverlayEngine>,
     top_overlay: OverlayWindow,
     top_renderer: GlowRenderer,
@@ -51,6 +56,8 @@ struct AppContext {
     left_renderer: GlowRenderer,
     _tray: TrayIcon,
     paused: bool,
+    target_mode: TargetMode,
+    direct_active_now: bool,
     hide_on_hover_override: Option<bool>,
     left_bar_hover_latched: bool,
     blend_override: TrayBlendOverride,
@@ -130,12 +137,14 @@ fn main() {
         }
     };
 
+    let uia = UiaChromeProbe::spawn();
     let gpu = GpuOverlayEngine::try_new();
     let tray = TrayIcon::create(controller_hwnd);
 
     APP_CTX.with(|cell| {
         *cell.borrow_mut() = Some(AppContext {
             state,
+            uia,
             gpu,
             top_overlay,
             top_renderer: GlowRenderer::new(),
@@ -143,6 +152,8 @@ fn main() {
             left_renderer: GlowRenderer::new(),
             _tray: tray,
             paused: false,
+            target_mode: TargetMode::YouTubeAuto,
+            direct_active_now: false,
             hide_on_hover_override: None,
             left_bar_hover_latched: false,
             blend_override: TrayBlendOverride::FollowExtension,
@@ -239,22 +250,38 @@ fn tick(controller_hwnd: HWND) {
             None => (ctx.top_overlay.hwnd(), ctx.left_overlay.hwnd()),
         };
 
-        let target = if !ctx.paused && connected && frame.active && fresh {
+        let use_ws = !ctx.paused && connected && frame.active && fresh;
+        let direct_mode = !use_ws && !ctx.paused && ctx.gpu.is_some();
+        let config = if use_ws {
+            config
+        } else {
+            SyncedConfig::default()
+        };
+
+        let target = if use_ws {
             detect_foreground_chromium_bars(
                 top_hwnd_guard,
                 left_hwnd_guard,
                 frame.top_chrome_hint_px,
                 frame.left_chrome_hint_px,
             )
+        } else if direct_mode {
+            detect_foreground_chromium_direct(
+                top_hwnd_guard,
+                left_hwnd_guard,
+                ctx.target_mode == TargetMode::YouTubeAuto,
+                &ctx.uia,
+            )
         } else {
             None
         };
+        ctx.direct_active_now = direct_mode && target.is_some();
 
         // Acquire latest desktop frame on GPU (0 CPU copy, 60 FPS) when active
         if let Some(t) = target {
             if let Some(gpu) = ctx.gpu.as_mut() {
                 gpu.acquire_desktop_frame();
-                if frame.sample_from_desktop {
+                if use_ws && frame.sample_from_desktop {
                     gpu.fill_samples_from_desktop(t.top_bar, t.viewport_width, &mut frame);
                 }
             }
@@ -343,18 +370,27 @@ fn tick(controller_hwnd: HWND) {
                         ctx.blend_override,
                         gpu.is_top_capture_excluded(),
                     );
-                    let samples = ctx
-                        .top_renderer
-                        .processed_top_samples(&config, frame.pre_processed);
-                    gpu.render_top(
-                        t.top_bar,
-                        t.viewport_width,
-                        &samples,
-                        &frame,
-                        &config,
-                        ctx.top_renderer.opacity(),
-                        blend,
-                    );
+                    if direct_mode {
+                        gpu.render_top_direct(
+                            t.top_bar,
+                            t.viewport_width,
+                            ctx.top_renderer.opacity(),
+                            blend,
+                        );
+                    } else {
+                        let samples = ctx
+                            .top_renderer
+                            .processed_top_samples(&config, frame.pre_processed);
+                        gpu.render_top(
+                            t.top_bar,
+                            t.viewport_width,
+                            &samples,
+                            &frame,
+                            &config,
+                            ctx.top_renderer.opacity(),
+                            blend,
+                        );
+                    }
                 } else {
                     gpu.hide_top();
                 }
@@ -371,19 +407,29 @@ fn tick(controller_hwnd: HWND) {
                             ctx.blend_override,
                             gpu.is_left_capture_excluded(),
                         );
-                        let left_samples = ctx
-                            .left_renderer
-                            .processed_left_samples(&config, frame.pre_processed);
-                        gpu.render_left(
-                            lb,
-                            t.top_bar_height,
-                            t.viewport_width,
-                            &left_samples,
-                            &frame,
-                            &config,
-                            ctx.left_renderer.opacity(),
-                            blend,
-                        );
+                        if direct_mode {
+                            gpu.render_left_direct(
+                                lb,
+                                t.top_bar_height,
+                                t.viewport_width,
+                                ctx.left_renderer.opacity(),
+                                blend,
+                            );
+                        } else {
+                            let left_samples = ctx
+                                .left_renderer
+                                .processed_left_samples(&config, frame.pre_processed);
+                            gpu.render_left(
+                                lb,
+                                t.top_bar_height,
+                                t.viewport_width,
+                                &left_samples,
+                                &frame,
+                                &config,
+                                ctx.left_renderer.opacity(),
+                                blend,
+                            );
+                        }
                     } else {
                         gpu.hide_left();
                     }
@@ -532,10 +578,18 @@ fn handle_tray_click(controller_hwnd: HWND) {
             .unwrap_or((false, true));
         let hide_on_hover = ctx.hide_on_hover_override.unwrap_or(hide_ext);
         let gpu_active = ctx.gpu.is_some();
-        Some((connected, gpu_active, ctx.paused, hide_on_hover, ctx.blend_override))
+        Some((
+            connected,
+            ctx.direct_active_now,
+            gpu_active,
+            ctx.paused,
+            hide_on_hover,
+            ctx.target_mode,
+            ctx.blend_override,
+        ))
     });
 
-    let Some((connected, gpu_active, paused, hide_on_hover, blend_override)) = snapshot else {
+    let Some((connected, direct_active, gpu_active, paused, hide_on_hover, target_mode, blend_override)) = snapshot else {
         MENU_OPEN.with(|flag| flag.set(false));
         return;
     };
@@ -543,9 +597,11 @@ fn handle_tray_click(controller_hwnd: HWND) {
     let cmd = show_context_menu(
         controller_hwnd,
         connected,
+        direct_active,
         gpu_active,
         paused,
         hide_on_hover,
+        target_mode,
         blend_override,
     );
     MENU_OPEN.with(|flag| flag.set(false));
@@ -584,6 +640,8 @@ fn handle_tray_click(controller_hwnd: HWND) {
                 let cur = ctx.hide_on_hover_override.unwrap_or(ext_val);
                 ctx.hide_on_hover_override = Some(!cur);
             }
+            CMD_TARGET_YOUTUBE => ctx.target_mode = TargetMode::YouTubeAuto,
+            CMD_TARGET_ALL => ctx.target_mode = TargetMode::AllSites,
             CMD_BLEND_FOLLOW => ctx.blend_override = TrayBlendOverride::FollowExtension,
             CMD_BLEND_ADDITIVE => ctx.blend_override = TrayBlendOverride::ForceSmartOverride,
             CMD_BLEND_SOFTTINT => ctx.blend_override = TrayBlendOverride::ForceSoftTint,

@@ -2,12 +2,13 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 
+use crate::uia_probe::UiaChromeProbe;
 use crate::win32::{
     enable_per_monitor_dpi_v2, CloseHandle, DwmGetWindowAttribute, FindWindowExW, GetClassNameW,
-    GetForegroundWindow, GetMonitorInfoW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, IsZoomed, MonitorFromWindow, OpenProcess, QueryFullProcessImageNameW,
-    DWMWA_EXTENDED_FRAME_BOUNDS, HWND, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    PROCESS_QUERY_LIMITED_INFORMATION, RECT,
+    GetForegroundWindow, GetMonitorInfoW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, IsZoomed, MonitorFromWindow, OpenProcess,
+    QueryFullProcessImageNameW, DWMWA_EXTENDED_FRAME_BOUNDS, HWND, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PROCESS_QUERY_LIMITED_INFORMATION, RECT,
 };
 
 const CHROMIUM_EXECUTABLES: &[&str] = &[
@@ -17,6 +18,7 @@ const CHROMIUM_EXECUTABLES: &[&str] = &[
     "vivaldi.exe",
     "opera.exe",
     "chromium.exe",
+    "browser.exe",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +161,119 @@ pub fn compute_chrome_bars(
         viewport_width,
         chrome_width,
     })
+}
+
+pub fn get_window_title(hwnd: HWND) -> String {
+    unsafe {
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len <= 0 {
+            String::new()
+        } else {
+            String::from_utf16_lossy(&buf[..len as usize])
+        }
+    }
+}
+
+/// Returns true for YouTube video watch / Music pages (`"<Title> - YouTube - Google Chrome"`),
+/// while returning false for YouTube Home (`"YouTube - Google Chrome"`), `"(3) YouTube - ..."`,
+/// `chrome://extensions`, and all other non-YouTube tabs.
+pub fn is_youtube_watch_title(title: &str) -> bool {
+    title.contains(" - YouTube")
+}
+
+/// Pure geometry helper: derives exact `top_bar` and optional `left_bar` directly from Chrome's
+/// UI Automation `TopContainerView` bounding rectangle (zero extension required!).
+pub fn compute_bars_from_top_container(
+    frame: ScreenRect,
+    top_container: ScreenRect,
+) -> Option<ComputedBars> {
+    let tc_left = top_container.left.clamp(frame.left, frame.right);
+    let tc_top = top_container.top.clamp(frame.top, frame.bottom);
+    let tc_right = top_container.right.clamp(tc_left, frame.right);
+    let tc_bottom = top_container.bottom.clamp(tc_top, frame.bottom);
+
+    let top_bar = ScreenRect {
+        left: tc_left,
+        top: tc_top,
+        right: tc_right,
+        bottom: tc_bottom,
+    };
+
+    if top_bar.height() <= 4 || top_bar.width() <= 100 {
+        return None;
+    }
+
+    let left_offset = (top_bar.left - frame.left).max(0);
+    let left_bar = if left_offset >= 36 && frame.bottom > frame.top + 64 {
+        Some(ScreenRect {
+            left: frame.left,
+            top: frame.top,
+            right: top_bar.left,
+            bottom: frame.bottom,
+        })
+    } else {
+        None
+    };
+
+    let viewport_width = (frame.right - top_bar.left).max(1);
+    let chrome_width = (frame.right - frame.left).max(1);
+
+    Some(ComputedBars {
+        top_bar,
+        left_bar,
+        top_bar_height: top_bar.height(),
+        viewport_width,
+        chrome_width,
+    })
+}
+
+/// Zero-extension foreground Chromium detector using Win32 window title + background UI Automation.
+pub fn detect_foreground_chromium_direct(
+    top_overlay_hwnd: HWND,
+    left_overlay_hwnd: HWND,
+    require_youtube: bool,
+    uia: &UiaChromeProbe,
+) -> Option<TargetChromeBars> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || hwnd == top_overlay_hwnd || hwnd == left_overlay_hwnd {
+            return None;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        if !is_chromium_window(hwnd) {
+            return None;
+        }
+        if require_youtube && !is_youtube_watch_title(&get_window_title(hwnd)) {
+            return None;
+        }
+
+        let mut frame = get_visible_frame_rect(hwnd)?;
+        if IsZoomed(hwnd) != 0 {
+            if let Some(work) = get_monitor_work_rect(hwnd) {
+                frame = ScreenRect {
+                    left: frame.left.max(work.left),
+                    top: frame.top.max(work.top),
+                    right: frame.right.min(work.right),
+                    bottom: frame.bottom.min(work.bottom),
+                };
+            }
+        }
+
+        let top_container = uia.get_top_container(hwnd, frame)?;
+        let bars = compute_bars_from_top_container(frame, top_container)?;
+
+        Some(TargetChromeBars {
+            chrome_hwnd: hwnd,
+            top_bar: bars.top_bar,
+            left_bar: bars.left_bar,
+            top_bar_height: bars.top_bar_height,
+            viewport_width: bars.viewport_width,
+            chrome_width: bars.chrome_width,
+        })
+    }
 }
 
 pub fn detect_foreground_chromium_bars(
@@ -478,5 +593,67 @@ mod tests {
         let (pinned_r, is_collapsed_pinned) = compute_expanded_left_bar_right(pinned, 1920);
         assert!(!is_collapsed_pinned);
         assert_eq!(pinned_r, 260);
+    }
+
+    #[test]
+    fn youtube_watch_title_distinguishes_watch_pages_from_home_and_other_tabs() {
+        assert!(is_youtube_watch_title("Tokyo Night Drive - YouTube - Google Chrome"));
+        assert!(is_youtube_watch_title("(3) Lo-Fi Beats - YouTube - Microsoft Edge"));
+        assert!(is_youtube_watch_title("Song Name - YouTube Music - Brave"));
+        assert!(!is_youtube_watch_title("YouTube - Google Chrome"));
+        assert!(!is_youtube_watch_title("(5) YouTube - Google Chrome"));
+        assert!(!is_youtube_watch_title("Tiện ích - Google Chrome"));
+        assert!(!is_youtube_watch_title("Facebook - Google Chrome"));
+    }
+
+    #[test]
+    fn compute_bars_from_top_container_handles_vertical_horizontal_and_fullscreen() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1798,
+        };
+        // Vertical tabs: TopContainerView starts at x=112, bottom=164
+        let vert = compute_bars_from_top_container(
+            frame,
+            ScreenRect {
+                left: 112,
+                top: 0,
+                right: 2880,
+                bottom: 164,
+            },
+        )
+        .unwrap();
+        assert_eq!(vert.top_bar.left, 112);
+        assert_eq!(vert.top_bar.bottom, 164);
+        assert_eq!(vert.left_bar.unwrap().right, 112);
+        assert_eq!(vert.viewport_width, 2768);
+
+        // Horizontal tabs: TopContainerView starts at x=0, bottom=244
+        let horiz = compute_bars_from_top_container(
+            frame,
+            ScreenRect {
+                left: 0,
+                top: 0,
+                right: 2880,
+                bottom: 244,
+            },
+        )
+        .unwrap();
+        assert!(horiz.left_bar.is_none());
+        assert_eq!(horiz.top_bar.bottom, 244);
+
+        // Fullscreen: TopContainerView height == 0 -> None
+        assert!(compute_bars_from_top_container(
+            frame,
+            ScreenRect {
+                left: 0,
+                top: 0,
+                right: 2880,
+                bottom: 0,
+            },
+        )
+        .is_none());
     }
 }

@@ -1,58 +1,38 @@
 # Chrome Bar Ambilight
 
-**A Windows Chrome-UI companion add-on for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight).**
+**A Zero-Extension Windows GPU companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight).**
 
-While [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) brings rich ambient lighting inside the YouTube webpage, browser extensions cannot paint over Google Chrome's native Windows chrome. **Chrome Bar Ambilight** extends that ambient glow seamlessly beyond the webpage onto Chrome's **horizontal/vertical tab bar**, **address bar**, and **bookmarks bar** — while keeping every letter, icon, and favicon razor-sharp.
-
-Built with a **zero-dependency pure-Rust GPU engine** (`D3D11` + `DXGI Desktop Duplication` + `DirectComposition`, ~360 KB release binary) paired with a lightweight **Manifest V3 companion extension** that touches **zero webpage DOM/CSS**, so it runs cleanly right alongside the official `YouTube Ambilight` extension.
+While [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) brings rich ambient lighting inside the YouTube webpage, browser extensions cannot paint over Google Chrome's native Windows UI. **Chrome Bar Ambilight v2.0** is a single **~375 KB zero-dependency Rust `.exe`** (`D3D11` + `DXGI Desktop Duplication` + `DirectComposition` + Windows UI Automation) that automatically reads the live ambient light rendered at the top and left edges of YouTube directly on your GPU and extends it seamlessly onto Chrome's **horizontal/vertical tab bar**, **address bar**, and **bookmarks bar** — **with NO custom Chrome extension required!**
 
 ---
 
 ## Features
 
-- **Built to Extend [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight)**:
-  - Injects **zero DOM elements and zero CSS** onto YouTube — no conflicts with `YouTube Ambilight`'s WebGL shaders or settings.
-- **45° Radial Light Projection & 0-Lag Seam Sync**:
-  - Projects light radially from the video center onto Chrome's top bar and left vertical tab bar so diagonal beams continue seamlessly from YouTube's ambient glow across Chrome's bookmarks, address, and tab bars.
-- **Full Chrome UI Coverage (Horizontal & Vertical Tabs)**:
-  - **Horizontal Tab Mode**: Covers the tab strip, address bar + URL pill, and bookmarks bar — including high-contrast two-tone Chrome themes on HiDPI (2K / 4K) displays.
-  - **Vertical Tab Mode**: Covers both the full-height left vertical tab bar (including the top-left corner) and the top address + bookmarks bar.
+- **100% App-Only — Zero Custom Extension Needed (v2.0)**:
+  - Works out-of-the-box with the **official Chrome Web Store** [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) extension.
+  - Automatically works across **all Google accounts, Chrome Profiles, Incognito windows, Microsoft Edge, Brave, Vivaldi, and Cốc Cốc** — never needs per-profile extension installation.
+  - Every slider you adjust in WesselKroos's official extension (Brightness, Contrast, Saturation, Blur, Spread, Vibrance, HDR, Frame Fading, Pause) automatically reflects on Chrome's bars in real time on the GPU!
+- **45° Radial Light Projection & 0-Lag GPU Seam Sync**:
+  - Samples `DesktopTex` directly on the GPU 4–8 px inside YouTube's edge (0 CPU frame copies) and projects radially from the video center onto Chrome's bookmarks, address, and tab bars.
+- **Full Horizontal & Vertical Tab Support**:
+  - Automatically locates Chrome's exact `TopContainerView` via background Windows UI Automation — supports horizontal tabs (including high-contrast two-tone themes on 2K/4K HiDPI) and vertical tabs (collapsed auto-expand or pinned).
 - **Smart Override GPU Masking (`D3D11` HLSL Pixel Shader)**:
-  - Uses `IDXGIOutputDuplication` (zero CPU frame copies) + `WDA_EXCLUDEFROMCAPTURE` to replace Chrome's toolbar/tab background with live ambient light while leaving text, icons, favicons, and tab-group badges 100% crisp (`alpha = 0`).
-- **100% Click-Through & Smooth Hover Fade**:
+  - Replaces Chrome's toolbar/tab background with live ambient light while keeping every letter, favicon, and icon 100% razor-sharp (`alpha = 0`).
+- **100% Click-Through, Smooth Hover Fade & Instant Tab-Switch Hide**:
   - Uses `WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT` + `HTTRANSPARENT` so address bar, bookmarks, and extensions stay 100% clickable with zero click flicker.
-  - Smoothly fades out (~100 ms) when hovering Chrome's tab bar to switch tabs, and stays lit smoothly when you pause a video (1 Hz keep-alive heartbeat).
-- **Native Windows Tray App (~360 KB, 0 external crates)**:
-  - Right-click tray menu with live connection status, engine indicator (`GPU D3D11 + DXGI` or automatic GDI fallback), Pause/Resume, Hide on Tab Hover, Blend Mode override (`Follow Extension`, `Force Smart Override`, `Force Soft Tint`), and **Start with Windows**.
-
----
-
-## Architecture
-
-```
-YouTube Webpage (WesselKroos/youtube-ambilight handles webpage ambient)
-  │  Companion MV3 Extension (0 DOM/CSS edits) samples <video> at 60 Hz
-  ▼
-Binary Protocol v3 over ws://127.0.0.1:28765
-  ▼
-Windows Native GPU Overlay (Rust, 0 external crates)
-  ├─ RFC 6455 Loopback WebSocket Server (127.0.0.1:28765)
-  ├─ Per-Monitor DPI-v2 Foreground Chromium Window Tracker
-  ├─ IDXGIOutputDuplication (live desktop GPU texture)
-  ├─ D3D11 HLSL Pixel Shader (45° Radial Projection + Smart Override)
-  └─ DirectComposition Click-Through SwapChain Overlay
-```
+  - Fades out smoothly (~100 ms) when hovering Chrome's tab bar to switch tabs, and hides in **0 ms** the instant you switch away from YouTube or enter fullscreen.
+- **Tiny Native Windows Tray App (~375 KB, 0 external crates)**:
+  - Right-click tray menu: **Target: YouTube Only (Auto)** or **Target: All Browser Tabs**, Pause/Resume, Hide Tab Bar on Hover, Blend Mode (`Auto / Smart Override` or `Soft Tint`), and **Start with Windows**.
 
 ---
 
 ## Quick Start (Windows 10 / 11)
 
-### Download Pre-Built Release (Recommended — No Rust Required)
-1. Download **`chrome-bar-ambilight-v1.0.0-windows-x64.zip`** from [**Releases**](https://github.com/KuBo1912/chrome-bar-ambilight/releases/latest) and extract it.
-2. Double-click **`chrome-bar-ambilight.exe`** — a glowing icon will appear in your Windows system tray (right-click for modes and **Start with Windows**).
-3. Install [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) from the Chrome Web Store for YouTube webpage ambient.
-4. Open `chrome://extensions` → enable **Developer mode** → click **Load unpacked** → select the extracted **`extension/`** folder.
-5. Open YouTube and enjoy seamless ambient lighting across Chrome's tab bar, address bar, and bookmarks bar!
+### Download Pre-Built Release (Recommended — 2 Steps, No Rust Required)
+1. Install [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) from the Chrome Web Store.
+2. Download **`chrome-bar-ambilight-windows-x64.exe`** (or the `.zip`) from [**Releases**](https://github.com/KuBo1912/chrome-bar-ambilight/releases/latest) and double-click it!
+   - A glowing icon appears in your Windows system tray (right-click for **Start with Windows** and modes).
+   - Open any YouTube video in **any Chrome Profile / Google account** and enjoy seamless ambient lighting across Chrome's tab bar, address bar, and bookmarks bar!
 
 ---
 
@@ -68,34 +48,25 @@ cargo build --release
 
 > **Note:** On Windows with non-ASCII folder paths using the GNU toolchain, set `$env:CARGO_TARGET_DIR = "$env:TEMP\chrome-bar-ambilight-target"` before running `cargo`.
 
-*(Developers maintaining a custom fork of `youtube-ambilight` can also stream directly to `ws://127.0.0.1:28765` using Protocol v3 below to sync all settings from a single extension.)*
+*(The optional `extension/` folder and local Protocol v3 WebSocket server on `127.0.0.1:28765` remain available if you want custom WebSocket overrides.)*
 
 ---
 
-## Tray Menu Modes
+## Tray Menu Controls
 
-| Mode | Behavior |
+| Option | Behavior |
 | :--- | :--- |
-| **Follow Extension** | Uses the blend mode chosen in the extension (default: Smart Override). |
-| **Force Smart Override** | Per-pixel GPU background replacement — overrides Chrome's colored toolbar/tab background with ambient light while keeping all text and icons 100% sharp (`alpha = 0`). |
-| **Force Soft Tint** | Simple translucent ambient tint across the entire bar — useful as a fallback on heavily patterned custom Chrome themes. |
-
----
-
-## Binary Protocol v3 (`ws://127.0.0.1:28765`)
-
-All packets start with magic bytes `"YTAL"` + version `3` + packet type:
-- `1` — **FramePacket (172 bytes)**: flags (`bit 0 = active`, `bit 1 = sample_from_desktop`, `bit 2 = pre_processed`), video bounds (`f32` LE), chrome bar hints (`u16` LE), 32×3 top RGB samples, 16×3 left RGB samples.
-- `2` — **ConfigPacket (54 bytes)**: feature bitflags, blend mode, brightness, contrast, saturation, vibrance, blur, spread, fade curve, frame fading, flicker reduction, bar opacity, framerate limit.
-- `3` — **InactivePacket (8 bytes)**: hides overlay cleanly when tab loses focus or enters fullscreen.
-
-`GET http://127.0.0.1:28765/ping` returns `200 OK` (with `Access-Control-Allow-Origin: *`) for silent connectivity checks.
+| **Target: YouTube Only (Auto)** | Activates automatically on YouTube watch pages (`- YouTube`) and hides in 0 ms on Home / other tabs. |
+| **Target: All Browser Tabs** | Extends the top & left edge colors of any active browser tab onto Chrome's bars. |
+| **Mode: Auto / Force Smart Override** | Per-pixel GPU background replacement — overrides Chrome's toolbar/tab background while keeping all text and icons 100% sharp. |
+| **Mode: Force Soft Tint** | Simple translucent ambient tint across the bar — useful on heavily patterned custom Chrome themes. |
+| **Hide Tab Bar on Hover** | Smoothly fades out ambient (~100 ms) while hovering Chrome's tab bar to pick a tab. |
 
 ---
 
 ## Credits & Acknowledgments
 
-- Built as a companion extension for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight). All code in this repository (the Rust D3D11/DirectComposition GPU overlay and the companion MV3 extension) is written from scratch.
+- Built as a Windows GPU companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight). All code in this repository is written from scratch in pure-std Rust (0 external crates).
 
 ---
 
