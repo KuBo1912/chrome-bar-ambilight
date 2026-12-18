@@ -1,8 +1,10 @@
-# Rust build artifacts
+# Rust build & release artifacts
 native-overlay/target/
+release/
 **/*.rs.bk
 *.exe
 *.pdb
+*.zip
 
 # OS / Editor
 .DS_Store

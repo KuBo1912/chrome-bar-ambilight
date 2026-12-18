@@ -159,9 +159,12 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         glow = pow(1.0 - t, 1.15) * bar_gain;
     } else if (!is_left) {
         float col_h;
-        vid_rgb = sample_top_color(px, col_h);
         float v_top_clamped = max(video_bounds.z, 0.0);
         float v_h = max(video_bounds.w, 300.0);
+        float cx = 0.5 * (video_bounds.x + max(video_bounds.y, video_bounds.x + 16.0));
+        float cy = bar_h + v_top_clamped + 0.5 * v_h;
+        float x_proj = cx + (px - cx) * ((cy - bar_h) / max(cy - py, 1.0));
+        vid_rgb = sample_top_color(x_proj, col_h);
         float max_reach = max(v_h * (0.28 + glow_params.x / 100.0) + glow_params.y * 3.0, bar_h * 1.4);
         float dist_above = (bar_h - 1.0 - py) + v_top_clamped * 0.45;
         float t = saturate(dist_above / max_reach);
@@ -170,7 +173,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         glow = v_falloff * col_h;
     } else {
         float row_v;
-        vid_rgb = sample_left_color(py, row_v);
+        float cx = bar_w + 0.5 * (video_bounds.x + max(video_bounds.y, video_bounds.x + 16.0));
+        float cy = dir_params.w + max(video_bounds.z, 0.0) + 0.5 * max(video_bounds.w, 120.0);
+        float y_proj = cy + (py - cy) * ((cx - bar_w) / max(cx - px, 1.0));
+        vid_rgb = sample_left_color(y_proj, row_v);
         float v_left_gap = max(video_bounds.x, 0.0);
         float max_reach = max(dir_params.z * (0.18 + glow_params.x / 100.0) + glow_params.y * 2.5, bar_w * 1.4);
         float dist_left = (bar_w - 1.0 - px) + v_left_gap;

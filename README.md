@@ -48,10 +48,16 @@ Windows Native GPU Overlay (Rust, 0 external crates)
 
 ## Quick Start (Windows 10 / 11)
 
-### 1. Install `YouTube Ambilight` (Recommended)
-Install [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) from the Chrome Web Store to handle ambient lighting inside YouTube's webpage.
+### Download Pre-Built Release (Recommended — No Rust Required)
+1. Download **`chrome-bar-ambilight-v1.0.0-windows-x64.zip`** from [**Releases**](https://github.com/KuBo1912/chrome-bar-ambilight/releases/latest) and extract it.
+2. Double-click **`chrome-bar-ambilight.exe`** — a glowing icon will appear in your Windows system tray (right-click for modes and **Start with Windows**).
+3. Install [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) from the Chrome Web Store for YouTube webpage ambient.
+4. Open `chrome://extensions` → enable **Developer mode** → click **Load unpacked** → select the extracted **`extension/`** folder.
+5. Open YouTube (or Twitch / any `<video>` site) and enjoy seamless ambient lighting across Chrome's tab bar, address bar, and bookmarks bar!
 
-### 2. Build & Run the Native GPU Overlay
+---
+
+### Build from Source (Optional)
 Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (MSVC or GNU):
 
 ```powershell
@@ -62,14 +68,6 @@ cargo build --release
 ```
 
 > **Note:** On Windows with non-ASCII folder paths using the GNU toolchain, set `$env:CARGO_TARGET_DIR = "$env:TEMP\chrome-bar-ambilight-target"` before running `cargo`.
-
-A glowing icon will appear in the Windows system tray (right-click for modes and **Start with Windows**).
-
-### 3. Load the Companion Chrome Extension
-1. Open `chrome://extensions` in Google Chrome.
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the `extension/` folder from this repository.
-4. Open YouTube (or Twitch / any `<video>` page) — your Chrome tab bar, address bar, and bookmarks bar will now glow in sync with the video!
 
 *(Developers maintaining a custom fork of `youtube-ambilight` can also stream directly to `ws://127.0.0.1:28765` using Protocol v3 below to sync all settings from a single extension.)*
 
