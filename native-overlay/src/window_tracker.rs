@@ -188,14 +188,18 @@ pub fn compute_bars_from_top_container(
     frame: ScreenRect,
     top_container: ScreenRect,
 ) -> Option<ComputedBars> {
+    if top_container.height() <= 4 || top_container.width() <= 100 {
+        return None;
+    }
     let tc_left = top_container.left.clamp(frame.left, frame.right);
-    let tc_top = top_container.top.clamp(frame.top, frame.bottom);
     let tc_right = top_container.right.clamp(tc_left, frame.right);
-    let tc_bottom = top_container.bottom.clamp(tc_top, frame.bottom);
+    let tc_bottom = (top_container.bottom + 2).clamp(frame.top, frame.bottom);
 
+    // Always start at `frame.top` so Chrome's horizontal tab strip (which sits above
+    // `TopContainerView` in horizontal tab mode) is 100% covered too!
     let top_bar = ScreenRect {
         left: tc_left,
-        top: tc_top,
+        top: frame.top,
         right: tc_right,
         bottom: tc_bottom,
     };
@@ -626,23 +630,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vert.top_bar.left, 112);
-        assert_eq!(vert.top_bar.bottom, 164);
+        assert_eq!(vert.top_bar.top, 0);
+        assert_eq!(vert.top_bar.bottom, 166);
         assert_eq!(vert.left_bar.unwrap().right, 112);
         assert_eq!(vert.viewport_width, 2768);
 
-        // Horizontal tabs: TopContainerView starts at x=0, bottom=244
+        // Horizontal tabs: TopContainerView starts below tab strip at y=84, bottom=244
+        // -> top_bar must still start at frame.top (0) and extend +2px to erase bottom hairline
         let horiz = compute_bars_from_top_container(
             frame,
             ScreenRect {
                 left: 0,
-                top: 0,
+                top: 84,
                 right: 2880,
                 bottom: 244,
             },
         )
         .unwrap();
         assert!(horiz.left_bar.is_none());
-        assert_eq!(horiz.top_bar.bottom, 244);
+        assert_eq!(horiz.top_bar.top, 0);
+        assert_eq!(horiz.top_bar.bottom, 246);
 
         // Fullscreen: TopContainerView height == 0 -> None
         assert!(compute_bars_from_top_container(

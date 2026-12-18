@@ -279,10 +279,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 
     float w_bg = saturate((44.0 / 255.0 - d) / (22.0 / 255.0));
 
-    // Erase thin Chrome colored separator border without clobbering dark-purple vertical tab flyout
+    // Erase thin Chrome colored separator border between toolbar/bookmarks and webpage
     float div_px = shade_color.w;
     if (!is_left && div_px > 0.5 && py >= (bar_h - div_px)) {
-        if (min(d_bg, d_sh) < 0.34) {
+        if (is_direct || min(d_bg, d_sh) < 0.55) {
             w_bg = 1.0;
             is_pill = false;
         }
@@ -1401,7 +1401,7 @@ impl GpuOverlayEngine {
                 theme.shade[0] as f32 / 255.0,
                 theme.shade[1] as f32 / 255.0,
                 theme.shade[2] as f32 / 255.0,
-                4.0, // bottom 4px divider override
+                5.0, // bottom 5px divider override
             ],
             samples: cb_samples,
         };
@@ -1573,7 +1573,7 @@ impl GpuOverlayEngine {
                 theme.shade[0] as f32 / 255.0,
                 theme.shade[1] as f32 / 255.0,
                 theme.shade[2] as f32 / 255.0,
-                4.0,
+                5.0,
             ],
             samples: [[0.0; 4]; 32],
         };
