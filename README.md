@@ -11,8 +11,6 @@ Extends YouTube's real-time ambient lighting seamlessly beyond the webpage onto 
 ## Highlights
 
 - **Zero Custom Extension Needed** — Works out-of-the-box with the official Chrome Web Store [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) across **all Google accounts, Chrome Profiles, Incognito, Edge, Brave, Vivaldi, and Cốc Cốc**.
-- **GPU Smart Override (`D3D11` HLSL)** — Replaces Chrome's toolbar/tab background with live 45° radial-projected ambient light while keeping every letter, favicon, and icon 100% razor-sharp.
-- **100% Click-Through & Zero Lag** — `WS_EX_LAYERED | WS_EX_TRANSPARENT` click-through, smooth ~100 ms hover fade on tab bars, and instant 0 ms hide on tab switch or fullscreen.
 
 ---
 
