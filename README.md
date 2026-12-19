@@ -49,5 +49,5 @@ cargo build --release
 
 ## Credits & License
 
-- Built as a Windows GPU companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight). All code in this repository is written from scratch in pure-std Rust (0 external crates).
+- Built as a Windows GPU companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight).
 - [MIT License](LICENSE) © 2026 KuBo1912
