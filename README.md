@@ -1,8 +1,8 @@
 # Chrome Bar Ambilight
 
-**A zero-extension Windows GPU companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight).**
+**A companion app for [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight).**
 
-Extends YouTube's real-time ambient lighting seamlessly beyond the webpage onto Google Chrome's native **tab bar (horizontal & vertical)**, **address bar**, and **bookmarks bar** — powered by a single **~378 KB zero-dependency Rust `.exe`** (`D3D11` + `DXGI Desktop Duplication` + `DirectComposition` + Windows UI Automation).
+Extends YouTube's real-time ambient lighting seamlessly beyond the webpage onto Google Chrome's native **tab bar (horizontal & vertical)**, **address bar**, and **bookmarks bar**.
 
 ![Chrome Bar Ambilight Demo](assets/demo.png)
 
