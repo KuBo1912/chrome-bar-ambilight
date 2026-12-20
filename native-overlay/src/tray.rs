@@ -33,6 +33,7 @@ pub enum TargetMode {
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE_NAME: &str = "ChromeBarAmbilight";
+const LEGACY_RUN_VALUE_NAME: &str = "YoutubeAmbilightOverlay";
 
 pub struct TrayIcon {
     hwnd: HWND,
@@ -289,6 +290,8 @@ pub fn toggle_autostart() {
         if currently_enabled {
             let _ = RegDeleteValueW(hkey, value_name.as_ptr());
         } else if let Ok(exe_path) = std::env::current_exe() {
+            let legacy_name = to_wide(LEGACY_RUN_VALUE_NAME);
+            let _ = RegDeleteValueW(hkey, legacy_name.as_ptr());
             let quoted = format!("\"{}\"", exe_path.to_string_lossy());
             let data = to_wide(&quoted);
             let byte_len = (data.len() * std::mem::size_of::<u16>()) as u32;

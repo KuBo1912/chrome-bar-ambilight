@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 
-use crate::uia_probe::UiaChromeProbe;
+use crate::uia_probe::{UiaChromeProbe, UiaLayout};
 use crate::win32::{
     enable_per_monitor_dpi_v2, CloseHandle, DwmGetWindowAttribute, FindWindowExW, GetClassNameW,
     GetForegroundWindow, GetMonitorInfoW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
@@ -14,11 +14,21 @@ use crate::win32::{
 const CHROMIUM_EXECUTABLES: &[&str] = &[
     "chrome.exe",
     "msedge.exe",
+    "msedge_beta.exe",
+    "msedge_dev.exe",
+    "msedge_canary.exe",
+    "opera.exe",
+    "opera_gx.exe",
     "brave.exe",
     "vivaldi.exe",
-    "opera.exe",
     "chromium.exe",
+    "coccoc.exe",
     "browser.exe",
+    "thorium.exe",
+    "arc.exe",
+    "whale.exe",
+    "centbrowser.exe",
+    "supermium.exe",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +57,7 @@ pub struct TargetChromeBars {
     pub top_bar_height: i32,
     pub viewport_width: i32,
     pub chrome_width: i32,
+    pub viewport_rect: ScreenRect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +67,7 @@ pub struct ComputedBars {
     pub top_bar_height: i32,
     pub viewport_width: i32,
     pub chrome_width: i32,
+    pub viewport_rect: ScreenRect,
 }
 
 /// Computes the right X-coordinate of Chrome's vertical tab bar when hovered:
@@ -160,6 +172,7 @@ pub fn compute_chrome_bars(
         top_bar_height: top_bar.height(),
         viewport_width,
         chrome_width,
+        viewport_rect: viewport,
     })
 }
 
@@ -180,6 +193,70 @@ pub fn get_window_title(hwnd: HWND) -> String {
 /// `chrome://extensions`, and all other non-YouTube tabs.
 pub fn is_youtube_watch_title(title: &str) -> bool {
     title.contains(" - YouTube")
+        || title.contains(" \u{2013} YouTube")
+        || title.contains(" \u{2014} YouTube")
+}
+
+/// Pure geometry helper: derives exact `top_bar` and optional `left_bar` directly from the
+/// webpage viewport rectangle (from visible `Chrome_RenderWidgetHostHWND` or UIA `Document`).
+/// Handles Edge's ~8px rounded bezel, Edge Horizontal/Vertical Tabs, Copilot Sidebar, and Opera GX Sidebar.
+pub fn compute_bars_from_viewport(
+    frame: ScreenRect,
+    viewport: ScreenRect,
+) -> Option<ComputedBars> {
+    if viewport.width() < 200 || viewport.height() < 200 {
+        return None;
+    }
+    // Fullscreen guard: webpage starts at or above frame top
+    if viewport.top <= frame.top + 4 {
+        return None;
+    }
+
+    let vp = ScreenRect {
+        left: viewport.left.clamp(frame.left, frame.right),
+        top: viewport.top.clamp(frame.top, frame.bottom),
+        right: viewport.right.clamp(frame.left, frame.right),
+        bottom: viewport.bottom.clamp(frame.top, frame.bottom),
+    };
+    if vp.width() < 200 || vp.height() < 200 {
+        return None;
+    }
+
+    let left_offset = (vp.left - frame.left).max(0);
+    let has_left_bar = left_offset >= 36 && frame.bottom > frame.top + 64;
+
+    let top_bar = ScreenRect {
+        left: if has_left_bar { vp.left } else { frame.left },
+        top: frame.top,
+        right: frame.right,
+        bottom: vp.top,
+    };
+    if top_bar.height() <= 4 || top_bar.width() <= 100 {
+        return None;
+    }
+
+    let left_bar = if has_left_bar {
+        Some(ScreenRect {
+            left: frame.left,
+            top: frame.top,
+            right: vp.left,
+            bottom: frame.bottom,
+        })
+    } else {
+        None
+    };
+
+    let viewport_width = vp.width().max(1);
+    let chrome_width = frame.width().max(1);
+
+    Some(ComputedBars {
+        top_bar,
+        left_bar,
+        top_bar_height: top_bar.height(),
+        viewport_width,
+        chrome_width,
+        viewport_rect: vp,
+    })
 }
 
 /// Pure geometry helper: derives exact `top_bar` and optional `left_bar` directly from Chrome's
@@ -222,6 +299,12 @@ pub fn compute_bars_from_top_container(
 
     let viewport_width = (frame.right - top_bar.left).max(1);
     let chrome_width = (frame.right - frame.left).max(1);
+    let viewport_rect = ScreenRect {
+        left: top_bar.left,
+        top: top_bar.bottom,
+        right: frame.right,
+        bottom: frame.bottom,
+    };
 
     Some(ComputedBars {
         top_bar,
@@ -229,10 +312,14 @@ pub fn compute_bars_from_top_container(
         top_bar_height: top_bar.height(),
         viewport_width,
         chrome_width,
+        viewport_rect,
     })
 }
 
-/// Zero-extension foreground Chromium detector using Win32 window title + background UI Automation.
+/// Zero-extension foreground Chromium detector using 3-tier viewport detection:
+/// 1) 0.01ms Win32 visible `Chrome_RenderWidgetHostHWND` (Chrome, Opera GX, Brave, Cốc Cốc)
+/// 2) Background UIA `ControlType.Document` (Microsoft Edge, Opera GX, Vivaldi)
+/// 3) Background UIA `TopContainerView` fallback
 pub fn detect_foreground_chromium_direct(
     top_overlay_hwnd: HWND,
     left_overlay_hwnd: HWND,
@@ -266,8 +353,16 @@ pub fn detect_foreground_chromium_direct(
             }
         }
 
-        let top_container = uia.get_top_container(hwnd, frame)?;
-        let bars = compute_bars_from_top_container(frame, top_container)?;
+        // Tier 1: fast Win32 visible Chrome_RenderWidgetHostHWND
+        let bars = if let Some(vp) = find_render_widget_rect(hwnd, frame) {
+            compute_bars_from_viewport(frame, vp)?
+        } else {
+            // Tier 2 & 3: background UIA Document viewport -> TopContainerView fallback
+            match uia.get_layout(hwnd, frame)? {
+                UiaLayout::Viewport(vp) => compute_bars_from_viewport(frame, vp)?,
+                UiaLayout::TopContainer(tc) => compute_bars_from_top_container(frame, tc)?,
+            }
+        };
 
         Some(TargetChromeBars {
             chrome_hwnd: hwnd,
@@ -276,6 +371,7 @@ pub fn detect_foreground_chromium_direct(
             top_bar_height: bars.top_bar_height,
             viewport_width: bars.viewport_width,
             chrome_width: bars.chrome_width,
+            viewport_rect: bars.viewport_rect,
         })
     }
 }
@@ -310,7 +406,7 @@ pub fn detect_foreground_chromium_bars(
             }
         }
 
-        let viewport_opt = find_render_widget_rect(hwnd);
+        let viewport_opt = find_render_widget_rect(hwnd, frame);
         let bars = compute_chrome_bars(frame, viewport_opt, top_chrome_hint_px, left_chrome_hint_px)?;
 
         Some(TargetChromeBars {
@@ -320,6 +416,7 @@ pub fn detect_foreground_chromium_bars(
             top_bar_height: bars.top_bar_height,
             viewport_width: bars.viewport_width,
             chrome_width: bars.chrome_width,
+            viewport_rect: bars.viewport_rect,
         })
     }
 }
@@ -422,30 +519,57 @@ unsafe fn get_monitor_work_rect(hwnd: HWND) -> Option<ScreenRect> {
     })
 }
 
-unsafe fn find_render_widget_rect(hwnd: HWND) -> Option<ScreenRect> {
+unsafe fn find_render_widget_rect(hwnd: HWND, frame: ScreenRect) -> Option<ScreenRect> {
     let class_name: Vec<u16> = "Chrome_RenderWidgetHostHWND"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let child = FindWindowExW(hwnd, std::ptr::null_mut(), class_name.as_ptr(), std::ptr::null());
-    if child.is_null() {
-        return None;
+    let mut prev: HWND = std::ptr::null_mut();
+    let mut best: Option<(i64, ScreenRect)> = None;
+
+    for _ in 0..64 {
+        let child = FindWindowExW(hwnd, prev, class_name.as_ptr(), std::ptr::null());
+        if child.is_null() {
+            break;
+        }
+        prev = child;
+        if IsWindowVisible(child) == 0 {
+            continue;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(child, &mut rect) == 0 {
+            continue;
+        }
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        if w < 200 || h < 200 {
+            continue;
+        }
+        if rect.left < frame.left - 12
+            || rect.right > frame.right + 12
+            || rect.top < frame.top - 4
+            || rect.bottom > frame.bottom + 12
+        {
+            continue;
+        }
+        let area = (w as i64) * (h as i64);
+        let candidate = ScreenRect {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        };
+        if best.map_or(true, |(best_area, _)| area > best_area) {
+            best = Some((area, candidate));
+        }
     }
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    if GetWindowRect(child, &mut rect) == 0 {
-        return None;
-    }
-    Some(ScreenRect {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-    })
+
+    best.map(|(_, r)| r)
 }
 
 #[cfg(test)]
@@ -662,5 +786,126 @@ mod tests {
             },
         )
         .is_none());
+    }
+
+    #[test]
+    fn youtube_watch_title_handles_edge_opera_gx_and_unicode_dashes() {
+        assert!(is_youtube_watch_title(
+            "100 DAYS BEATING STEAL AN EGG IN ROBLOX - YouTube and 3 more pages - Personal - Microsoft\u{200b} Edge"
+        ));
+        assert!(is_youtube_watch_title("Lo-Fi Hip Hop - YouTube - Opera GX"));
+        assert!(is_youtube_watch_title("Song Name \u{2013} YouTube - Opera"));
+        assert!(is_youtube_watch_title("Song Name \u{2014} YouTube - Opera GX"));
+        assert!(!is_youtube_watch_title("YouTube - Opera GX"));
+    }
+
+    #[test]
+    fn compute_bars_from_viewport_handles_edge_rounded_bezel_and_copilot_sidebar() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1798,
+        };
+        let viewport = ScreenRect {
+            left: 8,
+            top: 156,
+            right: 2480,
+            bottom: 1790,
+        };
+        let bars = compute_bars_from_viewport(frame, viewport).unwrap();
+        assert!(bars.left_bar.is_none());
+        assert_eq!(
+            bars.top_bar,
+            ScreenRect {
+                left: 0,
+                top: 0,
+                right: 2880,
+                bottom: 156
+            }
+        );
+        assert_eq!(bars.viewport_rect, viewport);
+        assert_eq!(bars.viewport_width, 2472);
+    }
+
+    #[test]
+    fn compute_bars_from_viewport_handles_edge_vertical_tabs_and_opera_gx_sidebar() {
+        // Opera GX left sidebar (44px) + horizontal tabs (82px)
+        let gx_frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let gx_vp = ScreenRect {
+            left: 44,
+            top: 82,
+            right: 1920,
+            bottom: 1032,
+        };
+        let gx = compute_bars_from_viewport(gx_frame, gx_vp).unwrap();
+        assert_eq!(
+            gx.left_bar,
+            Some(ScreenRect {
+                left: 0,
+                top: 0,
+                right: 44,
+                bottom: 1032
+            })
+        );
+        assert_eq!(
+            gx.top_bar,
+            ScreenRect {
+                left: 44,
+                top: 0,
+                right: 1920,
+                bottom: 82
+            }
+        );
+
+        // Edge vertical tabs (240px) + 8px right/bottom rounded bezel
+        let edge_frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1798,
+        };
+        let edge_vp = ScreenRect {
+            left: 240,
+            top: 112,
+            right: 2872,
+            bottom: 1790,
+        };
+        let edge = compute_bars_from_viewport(edge_frame, edge_vp).unwrap();
+        assert_eq!(
+            edge.left_bar,
+            Some(ScreenRect {
+                left: 0,
+                top: 0,
+                right: 240,
+                bottom: 1798
+            })
+        );
+        assert_eq!(
+            edge.top_bar,
+            ScreenRect {
+                left: 240,
+                top: 0,
+                right: 2880,
+                bottom: 112
+            }
+        );
+        assert_eq!(edge.viewport_rect, edge_vp);
+    }
+
+    #[test]
+    fn compute_bars_from_viewport_fullscreen_hides_overlay() {
+        let frame = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1800,
+        };
+        assert!(compute_bars_from_viewport(frame, frame).is_none());
     }
 }

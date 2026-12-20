@@ -129,14 +129,20 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 
     if (is_direct && !is_left) {
         // Zero-Extension Direct GPU Top Bar: sample WesselKroos's rendered YouTube ambient
-        // directly from DesktopTex 4..8px below the bookmarks bar with 45° radial projection!
-        float cx = rect_info.x + 0.5 * bar_w;
-        float cy = rect_info.y + bar_h + max(dir_params.w * 2.2, 320.0);
+        // directly from DesktopTex 6..12px inside viewport top with 45° radial projection.
+        // Uses viewport bounds in video_bounds (vp_l, vp_r, vp_t, vp_b) to skip Edge's rounded bezel & Copilot sidebar.
+        float vp_l = (video_bounds.y > video_bounds.x + 16.0) ? video_bounds.x : rect_info.x;
+        float vp_r = (video_bounds.y > video_bounds.x + 16.0) ? video_bounds.y : (rect_info.x + bar_w);
+        float vp_t = (video_bounds.z > 0.5) ? video_bounds.z : (rect_info.y + bar_h);
+        float cx = 0.5 * (vp_l + vp_r);
+        float cy = vp_t + max(dir_params.w * 2.2, 320.0);
         float denom = max(cy - (rect_info.y + py), 1.0);
-        float ray_scale = (cy - (rect_info.y + bar_h)) / denom;
+        float ray_scale = (cy - vp_t) / denom;
         float x_seam = cx + ((rect_info.x + px) - cx) * ray_scale;
-        int sy0 = clamp((int)(rect_info.y + bar_h + 4.0), 0, (int)tex_info.y - 1);
-        int sy1 = clamp((int)(rect_info.y + bar_h + 8.0), 0, (int)tex_info.y - 1);
+        int sy0 = clamp((int)(vp_t + 6.0), 0, (int)tex_info.y - 1);
+        int sy1 = clamp((int)(vp_t + 12.0), 0, (int)tex_info.y - 1);
+        int min_sx = clamp((int)(vp_l + 14.0), 0, (int)tex_info.x - 1);
+        int max_sx = clamp((int)(vp_r - 14.0), min_sx, (int)tex_info.x - 1);
         float3 acc = float3(0.0, 0.0, 0.0);
         float wsum = 0.0;
         float3 fallback_acc = float3(0.0, 0.0, 0.0);
@@ -144,8 +150,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         [unroll]
         for (int ti = -3; ti <= 3; ti++) {
             float wt = 1.0 / (1.0 + 0.22 * (float)(ti * ti));
-            int sx_t = clamp((int)(x_seam + (float)ti * 14.0), (int)rect_info.x, (int)(rect_info.x + bar_w) - 1);
-            sx_t = clamp(sx_t, 0, (int)tex_info.x - 1);
+            int sx_t = clamp((int)(x_seam + (float)ti * 14.0), min_sx, max_sx);
             float3 c0 = DesktopTex.Load(int3(sx_t, sy0, 0)).rgb;
             float3 c1 = DesktopTex.Load(int3(sx_t, sy1, 0)).rgb;
             float3 c = 0.5 * (c0 + c1);
@@ -162,17 +167,24 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float t = saturate(dist / max_reach);
         glow = pow(1.0 - t, 1.15);
     } else if (is_direct && is_left) {
-        // Zero-Extension Direct GPU Left Vertical Tab Bar: sample 4..8px inside YouTube's left edge
-        float cx = rect_info.x + bar_w + 0.5 * max(dir_params.z, 600.0);
-        float cy = rect_info.y + dir_params.w + max((bar_h - dir_params.w) * 0.36, 260.0);
+        // Zero-Extension Direct GPU Left Bar (Chrome/Edge Vertical Tabs & Opera GX Sidebar):
+        // sample 6..12px inside viewport left edge to avoid rounded bezels.
+        float vp_l = (video_bounds.y > video_bounds.x + 16.0) ? video_bounds.x : (rect_info.x + bar_w);
+        float vp_r = (video_bounds.y > video_bounds.x + 16.0) ? video_bounds.y : (rect_info.x + bar_w + max(dir_params.z, 600.0));
+        float vp_t = (video_bounds.z > 0.5) ? video_bounds.z : (rect_info.y + dir_params.w);
+        float vp_b = (video_bounds.w > vp_t + 32.0) ? video_bounds.w : (rect_info.y + bar_h);
+        float cx = 0.5 * (vp_l + vp_r);
+        float cy = vp_t + max((vp_b - vp_t) * 0.36, 260.0);
         float denom = max(cx - (rect_info.x + px), 1.0);
-        float ray_scale = (cx - (rect_info.x + bar_w)) / denom;
+        float ray_scale = (cx - vp_l) / denom;
         float y_seam = cy + ((rect_info.y + py) - cy) * ray_scale;
-        float y_min = rect_info.y + dir_params.w + 5.0;
-        float y_max = max(y_min + 1.0, rect_info.y + bar_h - 5.0);
+        float y_min = vp_t + 14.0;
+        float y_max = max(y_min + 1.0, vp_b - 14.0);
         y_seam = clamp(y_seam, y_min, y_max);
-        int sx0 = clamp((int)(rect_info.x + bar_w + 4.0), 0, (int)tex_info.x - 1);
-        int sx1 = clamp((int)(rect_info.x + bar_w + 8.0), 0, (int)tex_info.x - 1);
+        int sx0 = clamp((int)(vp_l + 6.0), 0, (int)tex_info.x - 1);
+        int sx1 = clamp((int)(vp_l + 12.0), 0, (int)tex_info.x - 1);
+        int min_sy = clamp((int)y_min, 0, (int)tex_info.y - 1);
+        int max_sy = clamp((int)y_max, min_sy, (int)tex_info.y - 1);
         float3 acc = float3(0.0, 0.0, 0.0);
         float wsum = 0.0;
         float3 fallback_acc = float3(0.0, 0.0, 0.0);
@@ -180,8 +192,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         [unroll]
         for (int ti = -3; ti <= 3; ti++) {
             float wt = 1.0 / (1.0 + 0.22 * (float)(ti * ti));
-            int sy_t = clamp((int)(y_seam + (float)ti * 14.0), (int)y_min, (int)y_max);
-            sy_t = clamp(sy_t, 0, (int)tex_info.y - 1);
+            int sy_t = clamp((int)(y_seam + (float)ti * 14.0), min_sy, max_sy);
             float3 c0 = DesktopTex.Load(int3(sx0, sy_t, 0)).rgb;
             float3 c1 = DesktopTex.Load(int3(sx1, sy_t, 0)).rgb;
             float3 c = 0.5 * (c0 + c1);
@@ -639,6 +650,8 @@ pub struct GpuOverlayEngine {
     last_left_cal: Instant,
     last_top_cal_rect: Option<ScreenRect>,
     last_left_cal_rect: Option<ScreenRect>,
+    last_top_cal_hwnd: usize,
+    last_left_cal_hwnd: usize,
     last_dupl_retry: Instant,
     learned_flyout_width: Option<i32>,
     learned_rail_width: i32,
@@ -947,6 +960,8 @@ impl GpuOverlayEngine {
                 last_left_cal: Instant::now() - Duration::from_secs(10),
                 last_top_cal_rect: None,
                 last_left_cal_rect: None,
+                last_top_cal_hwnd: 0,
+                last_left_cal_hwnd: 0,
                 last_dupl_retry: Instant::now() - Duration::from_secs(10),
                 learned_flyout_width: None,
                 learned_rail_width: 0,
@@ -1100,11 +1115,13 @@ impl GpuOverlayEngine {
         }
     }
 
-    pub fn calibrate_top_theme_if_needed(&mut self, rect: ScreenRect) {
+    pub fn calibrate_top_theme_if_needed(&mut self, rect: ScreenRect, chrome_hwnd: HWND) {
         if !self.has_desktop_frame {
             return;
         }
-        let need = self.last_top_cal_rect != Some(rect)
+        let hwnd_val = chrome_hwnd as usize;
+        let need = self.last_top_cal_hwnd != hwnd_val
+            || self.last_top_cal_rect != Some(rect)
             || self.last_top_cal.elapsed() >= Duration::from_millis(280);
         if !need {
             return;
@@ -1121,14 +1138,17 @@ impl GpuOverlayEngine {
             self.top_theme = detect_theme_colors_from_bgra(&buf, w, h);
             self.last_top_cal = Instant::now();
             self.last_top_cal_rect = Some(rect);
+            self.last_top_cal_hwnd = hwnd_val;
         }
     }
 
-    pub fn calibrate_left_theme_if_needed(&mut self, rect: ScreenRect) {
+    pub fn calibrate_left_theme_if_needed(&mut self, rect: ScreenRect, chrome_hwnd: HWND) {
         if !self.has_desktop_frame {
             return;
         }
-        let need = self.last_left_cal_rect != Some(rect)
+        let hwnd_val = chrome_hwnd as usize;
+        let need = self.last_left_cal_hwnd != hwnd_val
+            || self.last_left_cal_rect != Some(rect)
             || self.last_left_cal.elapsed() >= Duration::from_millis(280);
         if !need {
             return;
@@ -1137,6 +1157,7 @@ impl GpuOverlayEngine {
             self.left_theme = detect_theme_colors_from_bgra(&buf, w, h);
             self.last_left_cal = Instant::now();
             self.last_left_cal_rect = Some(rect);
+            self.last_left_cal_hwnd = hwnd_val;
         }
     }
 
@@ -1511,6 +1532,7 @@ impl GpuOverlayEngine {
     pub fn render_top_direct(
         &mut self,
         rect: ScreenRect,
+        viewport: ScreenRect,
         viewport_width: i32,
         master_opacity: f32,
         blend: EffectiveBlendMode,
@@ -1543,7 +1565,12 @@ impl GpuOverlayEngine {
                 4.0, // Direct GPU Top Bar seam sampling
                 if blend == EffectiveBlendMode::SoftTint { 1.0 } else { 0.0 },
             ],
-            video_bounds: [0.0; 4],
+            video_bounds: [
+                (viewport.left - self.monitor_origin_x) as f32,
+                (viewport.right - self.monitor_origin_x) as f32,
+                (viewport.top - self.monitor_origin_y) as f32,
+                (viewport.bottom - self.monitor_origin_y) as f32,
+            ],
             glow_params: [17.0, 30.0, 15.0, 1.0],
             mix_params: [
                 master_opacity,
@@ -1585,6 +1612,7 @@ impl GpuOverlayEngine {
     pub fn render_left_direct(
         &mut self,
         rect: ScreenRect,
+        viewport: ScreenRect,
         top_bar_height: i32,
         viewport_width: i32,
         master_opacity: f32,
@@ -1618,7 +1646,12 @@ impl GpuOverlayEngine {
                 5.0, // Direct GPU Left Bar seam sampling
                 if blend == EffectiveBlendMode::SoftTint { 1.0 } else { 0.0 },
             ],
-            video_bounds: [0.0; 4],
+            video_bounds: [
+                (viewport.left - self.monitor_origin_x) as f32,
+                (viewport.right - self.monitor_origin_x) as f32,
+                (viewport.top - self.monitor_origin_y) as f32,
+                (viewport.bottom - self.monitor_origin_y) as f32,
+            ],
             glow_params: [17.0, 30.0, 15.0, 1.0],
             mix_params: [
                 master_opacity,

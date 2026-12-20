@@ -10,7 +10,7 @@ Extends YouTube's real-time ambient lighting seamlessly beyond the webpage onto 
 
 ## Highlights
 
-- **Zero Custom Extension Needed** — Works out-of-the-box with the official Chrome Web Store [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) across **all Google accounts, Chrome Profiles, Incognito, Edge, Brave, Vivaldi, and Cốc Cốc**.
+- **Zero Custom Extension Needed** — Works out-of-the-box with the official Chrome Web Store [WesselKroos/youtube-ambilight](https://github.com/WesselKroos/youtube-ambilight) across **Google Chrome (all profiles & Incognito), Microsoft Edge (Horizontal & Vertical Tabs + Copilot Sidebar), Opera GX (including GX Sidebar), Brave, Vivaldi, and Cốc Cốc** via 3-tier viewport detection.
 
 ---
 

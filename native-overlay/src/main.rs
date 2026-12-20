@@ -364,7 +364,7 @@ fn tick(controller_hwnd: HWND) {
         if let Some(gpu) = ctx.gpu.as_mut() {
             if top_visible_now {
                 if let Some(t) = target {
-                    gpu.calibrate_top_theme_if_needed(t.top_bar);
+                    gpu.calibrate_top_theme_if_needed(t.top_bar, t.chrome_hwnd);
                     let blend = resolve_blend_mode(
                         &config,
                         ctx.blend_override,
@@ -373,6 +373,7 @@ fn tick(controller_hwnd: HWND) {
                     if direct_mode {
                         gpu.render_top_direct(
                             t.top_bar,
+                            t.viewport_rect,
                             t.viewport_width,
                             ctx.top_renderer.opacity(),
                             blend,
@@ -401,7 +402,7 @@ fn tick(controller_hwnd: HWND) {
             if left_visible_now {
                 if let Some(t) = target {
                     if let Some(lb) = t.left_bar {
-                        gpu.calibrate_left_theme_if_needed(lb);
+                        gpu.calibrate_left_theme_if_needed(lb, t.chrome_hwnd);
                         let blend = resolve_blend_mode(
                             &config,
                             ctx.blend_override,
@@ -410,6 +411,7 @@ fn tick(controller_hwnd: HWND) {
                         if direct_mode {
                             gpu.render_left_direct(
                                 lb,
+                                t.viewport_rect,
                                 t.top_bar_height,
                                 t.viewport_width,
                                 ctx.left_renderer.opacity(),
